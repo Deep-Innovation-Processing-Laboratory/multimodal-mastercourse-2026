@@ -1,0 +1,1638 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CNN Vanishing Gradient: Manual Step & Multi-Epoch Training</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-dark: #080c14;
+      --bg-panel: #101726;
+      --bg-card: #151f32;
+      --bg-card-active: #1c2a44;
+      --border-color: #26354f;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      /* สีประจำแต่ละชั้น */
+      --c-conv1: #f43f5e;   /* แดง/กุหลาบ */
+      --c-conv2: #f59e0b;   /* เหลือง/อำพัน */
+      --c-mlp1: #38bdf8;    /* ฟ้า */
+      --c-mlp2: #10b981;    /* เขียวมรกต */
+      --mono: 'JetBrains Mono', monospace;
+      --sans: 'Sarabun', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: var(--sans);
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      line-height: 1.5;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mono {
+      font-family: var(--mono);
+    }
+
+    /* ส่วนหัวและแถบสถานะเรียลไทม์ */
+    header {
+      background: linear-gradient(180deg, #0f172a 0%, #080c14 100%);
+      border-bottom: 1px solid var(--border-color);
+      padding: 0.85rem 1.4rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.8rem;
+    }
+
+    .title-group h1 {
+      font-size: 1.22rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      font-size: 0.75rem;
+      padding: 0.15rem 0.6rem;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.15);
+      color: #38bdf8;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      font-weight: 600;
+    }
+
+    .title-group p {
+      font-size: 0.86rem;
+      color: var(--text-muted);
+    }
+
+    .live-metrics {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+    }
+
+    .metric-pill {
+      background: #131c2e;
+      border: 1px solid #2b3b57;
+      padding: 0.35rem 0.8rem;
+      border-radius: 0.6rem;
+      font-size: 0.84rem;
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .metric-pill span {
+      color: var(--text-muted);
+    }
+
+    .metric-pill strong {
+      font-family: var(--mono);
+      font-size: 0.96rem;
+      color: #fff;
+    }
+
+    /* แผงควบคุมหลัก (Controls) */
+    .controls-wrapper {
+      background-color: var(--bg-panel);
+      border-bottom: 1px solid var(--border-color);
+      padding: 0.8rem 1.4rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.7rem;
+    }
+
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .control-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .group-label {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      margin-right: 0.2rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .btn {
+      font-family: var(--sans);
+      background-color: #1e293b;
+      color: var(--text-main);
+      border: 1px solid #334155;
+      padding: 0.44rem 0.85rem;
+      border-radius: 0.5rem;
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background-color: #2b3a52;
+      border-color: #475569;
+    }
+
+    .btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .btn-step {
+      background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
+      border-color: #38bdf8;
+      color: #fff;
+    }
+
+    .btn-step:hover:not(:disabled) {
+      background: linear-gradient(135deg, #0369a1 0%, #1d4ed8 100%);
+    }
+
+    .btn-auto {
+      background: linear-gradient(135deg, #059669 0%, #10b981 100%);
+      border-color: #34d399;
+      color: #fff;
+      min-width: 175px;
+      justify-content: center;
+      box-shadow: 0 0 14px rgba(16, 185, 129, 0.28);
+    }
+
+    .btn-auto.running {
+      background: linear-gradient(135deg, #d97706 0%, #f59e0b 100%);
+      border-color: #fbbf24;
+      box-shadow: 0 0 14px rgba(245, 158, 11, 0.35);
+    }
+
+    .btn-batch {
+      background: #172338;
+      border-color: #334a6e;
+      color: #7dd3fc;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+    }
+
+    .btn-batch:hover:not(:disabled) {
+      background: #1f304d;
+      border-color: #38bdf8;
+      color: #fff;
+    }
+
+    .btn-reset {
+      background: rgba(244, 63, 94, 0.12);
+      border-color: rgba(244, 63, 94, 0.4);
+      color: #fda4af;
+    }
+
+    .btn-reset:hover {
+      background: rgba(244, 63, 94, 0.25);
+    }
+
+    /* สวิตช์เลือก Activation */
+    .toggle-container {
+      display: inline-flex;
+      background: var(--bg-dark);
+      padding: 0.2rem;
+      border-radius: 0.5rem;
+      border: 1px solid var(--border-color);
+    }
+
+    .toggle-btn {
+      font-family: var(--sans);
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 0.36rem 0.8rem;
+      border-radius: 0.38rem;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .toggle-btn.active-sigmoid {
+      background: rgba(244, 63, 94, 0.22);
+      color: #fda4af;
+      border: 1px solid rgba(244, 63, 94, 0.55);
+    }
+
+    .toggle-btn.active-relu {
+      background: rgba(16, 185, 129, 0.22);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.55);
+    }
+
+    /* Slider Learning Rate */
+    .lr-slider-box {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      background: var(--bg-dark);
+      border: 1px solid var(--border-color);
+      padding: 0.35rem 0.75rem;
+      border-radius: 0.5rem;
+      font-size: 0.84rem;
+      color: var(--text-muted);
+    }
+
+    .lr-slider-box input[type="range"] {
+      width: 95px;
+      accent-color: #38bdf8;
+      cursor: pointer;
+    }
+
+    .lr-val {
+      font-family: var(--mono);
+      font-weight: 700;
+      color: #38bdf8;
+      min-width: 34px;
+      text-align: right;
+    }
+
+    /* พื้นที่เนื้อหาหลัก */
+    main {
+      flex: 1;
+      max-width: 1440px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 0.9rem 1.25rem 2rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+
+    /* แถบ Step 0 -> 5 */
+    .stepper-bar {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 0.4rem;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-color);
+      padding: 0.5rem;
+      border-radius: 0.7rem;
+    }
+
+    @media (max-width: 960px) {
+      .stepper-bar {
+        grid-template-columns: repeat(3, 1fr);
+      }
+    }
+
+    .step-pill {
+      padding: 0.4rem 0.5rem;
+      border-radius: 0.45rem;
+      background: #0b111e;
+      border: 1px solid #1e293b;
+      font-size: 0.79rem;
+      color: var(--text-muted);
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.15s ease;
+    }
+
+    .step-pill:hover {
+      border-color: #475569;
+    }
+
+    .step-pill.done {
+      background: rgba(56, 189, 248, 0.08);
+      border-color: rgba(56, 189, 248, 0.28);
+      color: #cbd5e1;
+    }
+
+    .step-pill.current {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: #38bdf8;
+      color: #fff;
+      font-weight: 700;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);
+    }
+
+    /* แผนภาพโครงข่ายและลูกศร Backpropagation */
+    .diagram-panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-color);
+      border-radius: 0.8rem;
+      padding: 0.7rem 1rem 0.4rem;
+    }
+
+    .diagram-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      margin-bottom: 0.25rem;
+    }
+
+    canvas#networkCanvas {
+      width: 100%;
+      height: 112px;
+      display: block;
+    }
+
+    /* การ์ด 4 ชั้น (Conv 1, Conv 2, MLP 1, MLP 2) */
+    .layers-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 0.75rem;
+    }
+
+    @media (max-width: 1120px) {
+      .layers-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    @media (max-width: 600px) {
+      .layers-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .layer-card {
+      background: var(--bg-card);
+      border: 2px solid var(--border-color);
+      border-radius: 0.8rem;
+      padding: 0.85rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      transition: all 0.2s ease;
+    }
+
+    .layer-card.highlighted {
+      background: var(--bg-card-active);
+      transform: translateY(-2px);
+    }
+
+    .layer-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 0.45rem;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .layer-title {
+      font-weight: 700;
+      font-size: 0.96rem;
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .color-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .layer-sub {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      background: rgba(0, 0, 0, 0.3);
+      padding: 0.1rem 0.45rem;
+      border-radius: 0.3rem;
+    }
+
+    /* แถวตัวเลขทั้ง 4 ค่า (w, Gradient, Δw, w_new) */
+    .metric-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(8, 12, 20, 0.55);
+      padding: 0.38rem 0.6rem;
+      border-radius: 0.45rem;
+      font-size: 0.82rem;
+    }
+
+    .metric-row .lbl {
+      color: var(--text-muted);
+    }
+
+    .metric-row .val {
+      font-family: var(--mono);
+      font-weight: 600;
+      font-size: 0.92rem;
+      text-align: right;
+      color: #f1f5f9;
+    }
+
+    /* เน้นแถว Delta Weight (Δw) เป็นพิเศษ */
+    .metric-row.delta-highlight {
+      background: #0b1221;
+      border: 1px solid #2b3c59;
+      padding: 0.48rem 0.6rem;
+    }
+
+    .metric-row.delta-highlight .val {
+      font-size: 1.02rem;
+      font-weight: 700;
+    }
+
+    .bar-bg {
+      width: 100%;
+      height: 6px;
+      background: #1e293b;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.2s ease;
+    }
+
+    /* กล่องสมการแทนค่าตัวเลขจริง */
+    .math-panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-color);
+      border-left: 5px solid #38bdf8;
+      border-radius: 0.8rem;
+      padding: 0.95rem 1.2rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+    }
+
+    .math-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    .math-title {
+      font-size: 1.02rem;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .math-code {
+      font-family: var(--mono);
+      background: #060911;
+      border: 1px solid #23314a;
+      border-radius: 0.55rem;
+      padding: 0.65rem 0.9rem;
+      font-size: 0.87rem;
+      color: #e2e8f0;
+      line-height: 1.65;
+      overflow-x: auto;
+    }
+
+    .math-note {
+      font-size: 0.92rem;
+      color: #cbd5e1;
+    }
+
+    /* ส่วนล่าง: กราฟเส้นและตารางประวัติ Multi-Epoch */
+    .tracking-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 0.85rem;
+    }
+
+    @media (max-width: 1060px) {
+      .tracking-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .panel-box {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-color);
+      border-radius: 0.8rem;
+      padding: 0.9rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+
+    .panel-box-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    .panel-box-title {
+      font-size: 0.96rem;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .legend-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      font-size: 0.78rem;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      color: #cbd5e1;
+    }
+
+    canvas#weightChartCanvas {
+      width: 100%;
+      height: 235px;
+      display: block;
+      background: #080c14;
+      border-radius: 0.55rem;
+      border: 1px solid #1e293b;
+    }
+
+    /* ตารางประวัติแต่ละ Epoch */
+    .table-scroll {
+      max-height: 235px;
+      overflow-y: auto;
+      overflow-x: auto;
+      border: 1px solid #1e293b;
+      border-radius: 0.55rem;
+      background: #080c14;
+    }
+
+    table.history-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.78rem;
+    }
+
+    table.history-table th,
+    table.history-table td {
+      padding: 0.42rem 0.5rem;
+      border-bottom: 1px solid #172033;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    table.history-table th {
+      position: sticky;
+      top: 0;
+      background: #11192b;
+      color: var(--text-muted);
+      font-weight: 700;
+      z-index: 2;
+    }
+
+    table.history-table th:first-child,
+    table.history-table td:first-child {
+      text-align: center;
+    }
+
+    table.history-table tbody tr:hover {
+      background: rgba(56, 189, 248, 0.08);
+    }
+
+    table.history-table tbody tr.latest-row {
+      background: rgba(56, 189, 248, 0.14);
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ส่วนหัว + สถานะเรียลไทม์ -->
+  <header>
+    <div class="title-group">
+      <h1>
+        <span>🧠 Vanishing Gradient ใน CNN (2 Conv + 2 MLP)</span>
+        <span class="badge">Manual Step & Multi-Epoch</span>
+      </h1>
+      <p>เปรียบเทียบค่า Gradient, Delta Weight (Δw) และการเปลี่ยนแปลงของ Weight เมื่อเทรนต่อเนื่องหลายๆ รอบ (Input x = 1.0, Target y = 1.0)</p>
+    </div>
+
+    <div class="live-metrics">
+      <div class="metric-pill">
+        <span>Epoch:</span>
+        <strong id="topEpoch" style="color:#38bdf8;">0</strong>
+      </div>
+      <div class="metric-pill">
+        <span>ทำนาย (ŷ):</span>
+        <strong id="topYHat">0.570975</strong>
+      </div>
+      <div class="metric-pill">
+        <span>Loss L = ½(ŷ-y)²:</span>
+        <strong id="topLoss" style="color:#fda4af;">0.092031</strong>
+      </div>
+    </div>
+  </header>
+
+  <!-- แผงควบคุมด้านบน -->
+  <div class="controls-wrapper">
+    <div class="controls-row">
+      <!-- กลุ่ม 1: Activation Function & Learning Rate -->
+      <div class="control-group">
+        <div class="toggle-container">
+          <button id="btnSigmoid" class="toggle-btn active-sigmoid" onclick="setActivation('sigmoid')">
+            Sigmoid (Vanishing)
+          </button>
+          <button id="btnRelu" class="toggle-btn" onclick="setActivation('relu')">
+            ReLU (ปกติ)
+          </button>
+        </div>
+
+        <div class="lr-slider-box">
+          <label for="lrSlider">Learning Rate (η):</label>
+          <input id="lrSlider" type="range" min="0.1" max="1.0" step="0.1" value="0.5" oninput="updateLR(this.value)">
+          <span class="lr-val" id="lrDisplay">0.50</span>
+        </div>
+      </div>
+
+      <!-- กลุ่ม 2: โหมด Train ต่อเนื่องหลายๆ รอบ (Multi-Epoch Training) -->
+      <div class="control-group">
+        <span class="group-label">Multi-Epoch:</span>
+        <button id="btnAutoTrain" class="btn btn-auto" onclick="toggleAutoTrain()">
+          ▶ Auto Train (เล่นต่อเนื่อง)
+        </button>
+        <button class="btn btn-batch" onclick="trainBatch(1)">+1 Epoch</button>
+        <button class="btn btn-batch" onclick="trainBatch(10)">+10 Epochs</button>
+        <button class="btn btn-batch" onclick="trainBatch(50)">+50 Epochs</button>
+        <button class="btn btn-reset" onclick="resetSimulation()">↺ Reset ค่าเริ่มต้น</button>
+      </div>
+    </div>
+
+    <!-- แถวที่ 2: ปุ่มโหมด Manual Step-by-Step -->
+    <div class="controls-row">
+      <div class="control-group">
+        <span class="group-label">Manual Step-by-Step:</span>
+        <button id="btnPrevStep" class="btn" onclick="prevStep()">◀ ย้อน Step</button>
+        <button id="btnNextStep" class="btn btn-step" onclick="nextStep()">เดินหน้า Step ▶</button>
+      </div>
+
+      <div style="font-size: 0.82rem; color: var(--text-muted);">
+        💡 กด <strong>"เดินหน้า Step ▶"</strong> เพื่อคำนวณย้อนกลับทีละชั้น (Step 0 ➔ 5) หรือกด <strong>"▶ Auto Train" / "+50 Epochs"</strong> เพื่อดูกราฟ Weight ระยะยาว
+      </div>
+    </div>
+  </div>
+
+  <!-- พื้นที่เนื้อหาหลัก -->
+  <main>
+    <!-- แถบแสดง Step 0 ถึง Step 5 -->
+    <div class="stepper-bar">
+      <div class="step-pill current" id="pill-0" onclick="goToStep(0)">Step 0: Forward & Loss</div>
+      <div class="step-pill" id="pill-1" onclick="goToStep(1)">Step 1: คำนวณ MLP 2</div>
+      <div class="step-pill" id="pill-2" onclick="goToStep(2)">Step 2: คำนวณ MLP 1</div>
+      <div class="step-pill" id="pill-3" onclick="goToStep(3)">Step 3: คำนวณ Conv 2</div>
+      <div class="step-pill" id="pill-4" onclick="goToStep(4)">Step 4: คำนวณ Conv 1</div>
+      <div class="step-pill" id="pill-5" onclick="goToStep(5)">Step 5: อัปเดต Weight ทุกชั้น</div>
+    </div>
+
+    <!-- แผนภาพ CNN + แอนิเมชันลูกศร Backpropagation -->
+    <div class="diagram-panel">
+      <div class="diagram-header">
+        <span><strong>แผนภาพการไหลของสัญญาณ:</strong> Forward (ซ้าย ➔ ขวา) และ Backpropagation Gradient (ขวา ➔ ซ้าย)</span>
+        <span>ความหนาและความสว่างของลูกศร = ขนาด |Gradient| ที่เหลือรอดไปถึงชั้นนั้น</span>
+      </div>
+      <canvas id="networkCanvas"></canvas>
+    </div>
+
+    <!-- การ์ดแสดงตัวเลขจริง 4 ชั้น -->
+    <div class="layers-grid">
+      <!-- 1. Conv Layer 1 -->
+      <div class="layer-card" id="card-conv1" style="border-top: 4px solid var(--c-conv1);">
+        <div class="layer-header">
+          <div class="layer-title">
+            <span class="color-dot" style="background: var(--c-conv1);"></span>
+            <span>1. Conv Layer 1</span>
+          </div>
+          <span class="layer-sub">ชั้นแรกสุด (w₁)</span>
+        </div>
+        <div class="metric-row">
+          <span class="lbl">Weight ปัจจุบัน (w₁):</span>
+          <span class="val" id="val-w-conv1">0.500000</span>
+        </div>
+        <div class="metric-row">
+          <span class="lbl">Gradient (∂L/∂w₁):</span>
+          <span class="val" id="val-g-conv1">รอคำนวณ...</span>
+        </div>
+        <div class="metric-row delta-highlight">
+          <span class="lbl">Delta Weight (Δw₁):</span>
+          <span class="val" id="val-dw-conv1" style="color: var(--c-conv1);">0.000000</span>
+        </div>
+        <div class="metric-row">
+          <span class="lbl">Weight ใหม่ (w₁_new):</span>
+          <span class="val" id="val-wnew-conv1">?</span>
+        </div>
+        <div class="bar-bg">
+          <div class="bar-fill" id="bar-conv1" style="width: 0%; background: var(--c-conv1);"></div>
+        </div>
+      </div>
+
+      <!-- 2. Conv Layer 2 -->
+      <div class="layer-card" id="card-conv2" style="border-top: 4px solid var(--c-conv2);">
+        <div class="layer-header">
+          <div class="layer-title">
+            <span class="color-dot" style="background: var(--c-conv2);"></span>
+            <span>2. Conv Layer 2</span>
+          </div>
+          <span class="layer-sub">ชั้นกลาง (w₂)</span>
+        </div>
+        <div class="metric-row">
+          <span class="lbl">Weight ปัจจุบัน (w₂):</span>
+          <span class="val" id="val-w-conv2">0.500000</span>
+        </div>
+        <div class="metric-row">
+          <span class="lbl">Gradient (∂L/∂w₂):</span>
+          <span class="val" id="val-g-conv2">รอคำนวณ...</span>
+        </div>
+        <div class="metric-row delta-highlight">
+          <span class="lbl">Delta Weight (Δw₂):</span>
+          <span class="val" id="val-dw-conv2" style="color: var(--c-conv2);">0.000000</span>
+        </div>
+        <div class="metric-row">
+          <span class="lbl">Weight ใหม่ (w₂_new):</span>
+          <span class="val" id="val-wnew-conv2">?</span>
+        </div>
+        <div class="bar-bg">
+          <div class="bar-fill" id="bar-conv2" style="width: 0%; background: var(--c-conv2);"></div>
+        </div>
+      </div>
+
+      <!-- 3. MLP Layer 1 -->
+      <div class="layer-card" id="card-mlp1" style="border-top: 4px solid var(--c-mlp1);">
+        <div class="layer-header">
+          <div class="layer-title">
+            <span class="color-dot" style="background: var(--c-mlp1);"></span>
+            <span>3. MLP Layer 1</span>
+          </div>
+          <span class="layer-sub">Dense (w₃)</span>
+        </div>
+        <div class="metric-row">
+          <span class="lbl">Weight ปัจจุบัน (w₃):</span>
+          <span class="val" id="val-w-mlp1">0.500000</span>
+        </div>
+        <div class="metric-row">
+          <span class="lbl">Gradient (∂L/∂w₃):</span>
+          <span class="val" id="val-g-mlp1">รอคำนวณ...</span>
+        </div>
+        <div class="metric-row delta-highlight">
+          <span class="lbl">Delta Weight (Δw₃):</span>
+          <span class="val" id="val-dw-mlp1" style="color: var(--c-mlp1);">0.000000</span>
+        </div>
+        <div class="metric-row">
+          <span class="lbl">Weight ใหม่ (w₃_new):</span>
+          <span class="val" id="val-wnew-mlp1">?</span>
+        </div>
+        <div class="bar-bg">
+          <div class="bar-fill" id="bar-mlp1" style="width: 0%; background: var(--c-mlp1);"></div>
+        </div>
+      </div>
+
+      <!-- 4. MLP Layer 2 -->
+      <div class="layer-card" id="card-mlp2" style="border-top: 4px solid var(--c-mlp2);">
+        <div class="layer-header">
+          <div class="layer-title">
+            <span class="color-dot" style="background: var(--c-mlp2);"></span>
+            <span>4. MLP Layer 2</span>
+          </div>
+          <span class="layer-sub">ชั้นท้ายสุด (w₄)</span>
+        </div>
+        <div class="metric-row">
+          <span class="lbl">Weight ปัจจุบัน (w₄):</span>
+          <span class="val" id="val-w-mlp2">0.500000</span>
+        </div>
+        <div class="metric-row">
+          <span class="lbl">Gradient (∂L/∂w₄):</span>
+          <span class="val" id="val-g-mlp2">รอคำนวณ...</span>
+        </div>
+        <div class="metric-row delta-highlight">
+          <span class="lbl">Delta Weight (Δw₄):</span>
+          <span class="val" id="val-dw-mlp2" style="color: var(--c-mlp2);">0.000000</span>
+        </div>
+        <div class="metric-row">
+          <span class="lbl">Weight ใหม่ (w₄_new):</span>
+          <span class="val" id="val-wnew-mlp2">?</span>
+        </div>
+        <div class="bar-bg">
+          <div class="bar-fill" id="bar-mlp2" style="width: 0%; background: var(--c-mlp2);"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- กล่องแสดงสมการแทนค่าตัวเลขจริงของ Step ที่กำลังดูอยู่ -->
+    <div class="math-panel" id="mathPanel">
+      <div class="math-header">
+        <div class="math-title" id="mathTitle">Step 0: Forward Pass & Loss</div>
+        <span class="badge" id="stepBadge">Step 0 / 5</span>
+      </div>
+      <div class="math-code" id="mathCode"></div>
+      <div class="math-note" id="mathNote"></div>
+    </div>
+
+    <!-- กราฟเส้นและตารางประวัติการ Train หลายรอบ (Multi-Epoch Tracking) -->
+    <div class="tracking-grid">
+      <!-- กราฟเส้นติดตามค่า w1, w2, w3, w4 -->
+      <div class="panel-box">
+        <div class="panel-box-header">
+          <div class="panel-box-title">📈 กราฟการเปลี่ยนแปลงของ Weight (w₁, w₂, w₃, w₄) ตาม Epoch</div>
+          <div class="legend-list">
+            <span class="legend-item"><span class="color-dot" style="background:var(--c-conv1);"></span>w₁ (Conv1)</span>
+            <span class="legend-item"><span class="color-dot" style="background:var(--c-conv2);"></span>w₂ (Conv2)</span>
+            <span class="legend-item"><span class="color-dot" style="background:var(--c-mlp1);"></span>w₃ (MLP1)</span>
+            <span class="legend-item"><span class="color-dot" style="background:var(--c-mlp2);"></span>w₄ (MLP2)</span>
+          </div>
+        </div>
+        <canvas id="weightChartCanvas"></canvas>
+      </div>
+
+      <!-- ตารางบันทึกประวัติแต่ละ Epoch -->
+      <div class="panel-box">
+        <div class="panel-box-header">
+          <div class="panel-box-title">📋 ตารางประวัติการ Train แต่ละรอบ (Epoch History)</div>
+          <span style="font-size: 0.78rem; color: var(--text-muted);" id="historyCountText">บันทึกแล้ว 1 รายการ</span>
+        </div>
+        <div class="table-scroll" id="tableScrollBox">
+          <table class="history-table">
+            <thead>
+              <tr>
+                <th>Epoch</th>
+                <th>Loss</th>
+                <th style="color:var(--c-conv1);">Δw₁</th>
+                <th style="color:var(--c-conv2);">Δw₂</th>
+                <th style="color:var(--c-mlp1);">Δw₃</th>
+                <th style="color:var(--c-mlp2);">Δw₄</th>
+                <th style="color:var(--c-conv1);">w₁</th>
+                <th style="color:var(--c-conv2);">w₂</th>
+                <th style="color:var(--c-mlp1);">w₃</th>
+                <th style="color:var(--c-mlp2);">w₄</th>
+              </tr>
+            </thead>
+            <tbody id="historyTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    /**
+     * ตัวแปรสถานะหลักของการจำลอง CNN (2 Conv + 2 MLP)
+     * Input x = 1.0, Target y = 1.0
+     * Loss L = 0.5 * (yHat - y)^2
+     */
+    const INPUT_X = 1.0;
+    const TARGET_Y = 1.0;
+
+    let activation = 'sigmoid'; // 'sigmoid' หรือ 'relu'
+    let lr = 0.5;
+    let epoch = 0;
+    let currentStep = 0; // 0 = Forward, 1 = MLP2, 2 = MLP1, 3 = Conv2, 4 = Conv1, 5 = Update All
+    let autoTimer = null;
+    let animPhase = 0;
+
+    // ค่า Weight ปัจจุบัน
+    let weights = {
+      conv1: 0.5,
+      conv2: 0.5,
+      mlp1: 0.5,
+      mlp2: 0.5
+    };
+
+    // ประวัติการเทรนแต่ละ Epoch สำหรับวาดกราฟและตาราง
+    let history = [];
+
+    // ผลลัพธ์การคำนวณของรอบปัจจุบัน
+    let state = {};
+
+    function sigmoid(z) {
+      return 1 / (1 + Math.exp(-z));
+    }
+
+    function f6(val) {
+      return Number(val).toFixed(6);
+    }
+
+    function fSigned6(val) {
+      const n = Number(val);
+      return (n >= 0 ? '+' : '') + n.toFixed(6);
+    }
+
+    /**
+     * คำนวณ Forward Pass และ Backward Pass (Chain Rule) จริง
+     */
+    function calculateStepValues() {
+      const w1 = weights.conv1;
+      const w2 = weights.conv2;
+      const w3 = weights.mlp1;
+      const w4 = weights.mlp2;
+
+      // 1. Forward Pass
+      const z1 = INPUT_X * w1;
+      const a1 = activation === 'sigmoid' ? sigmoid(z1) : Math.max(0, z1);
+      const d1 = activation === 'sigmoid' ? a1 * (1 - a1) : (z1 > 0 ? 1.0 : 0.0);
+
+      const z2 = a1 * w2;
+      const a2 = activation === 'sigmoid' ? sigmoid(z2) : Math.max(0, z2);
+      const d2 = activation === 'sigmoid' ? a2 * (1 - a2) : (z2 > 0 ? 1.0 : 0.0);
+
+      const z3 = a2 * w3;
+      const a3 = activation === 'sigmoid' ? sigmoid(z3) : Math.max(0, z3);
+      const d3 = activation === 'sigmoid' ? a3 * (1 - a3) : (z3 > 0 ? 1.0 : 0.0);
+
+      const z4 = a3 * w4;
+      const yHat = activation === 'sigmoid' ? sigmoid(z4) : Math.max(0, z4);
+      const d4 = activation === 'sigmoid' ? yHat * (1 - yHat) : (z4 > 0 ? 1.0 : 0.0);
+
+      // Loss L = 0.5 * (yHat - y)^2 -> อนุพันธ์ dL/dyHat = (yHat - y)
+      const loss = 0.5 * Math.pow(yHat - TARGET_Y, 2);
+      const dL_dy = yHat - TARGET_Y;
+
+      // 2. Backward Pass (Chain Rule จากขวาไปซ้าย)
+      // ชั้นที่ 4: MLP Layer 2 (w4)
+      const delta4 = dL_dy * d4;
+      const grad4 = delta4 * a3;
+      const dw4 = -lr * grad4;
+      const w4_new = w4 + dw4;
+
+      // ชั้นที่ 3: MLP Layer 1 (w3)
+      const delta3 = delta4 * w4 * d3;
+      const grad3 = delta3 * a2;
+      const dw3 = -lr * grad3;
+      const w3_new = w3 + dw3;
+
+      // ชั้นที่ 2: Conv Layer 2 (w2)
+      const delta2 = delta3 * w3 * d2;
+      const grad2 = delta2 * a1;
+      const dw2 = -lr * grad2;
+      const w2_new = w2 + dw2;
+
+      // ชั้นที่ 1: Conv Layer 1 (w1)
+      const delta1 = delta2 * w2 * d1;
+      const grad1 = delta1 * INPUT_X;
+      const dw1 = -lr * grad1;
+      const w1_new = w1 + dw1;
+
+      state = {
+        z1, a1, d1,
+        z2, a2, d2,
+        z3, a3, d3,
+        z4, yHat, d4,
+        loss, dL_dy,
+        delta4, grad4, dw4, w4_new,
+        delta3, grad3, dw3, w3_new,
+        delta2, grad2, dw2, w2_new,
+        delta1, grad1, dw1, w1_new
+      };
+    }
+
+    /**
+     * รัน 1 Epoch เต็มรูปแบบ (อัปเดต Weight และบันทึกประวัติ)
+     */
+    function executeSingleEpoch() {
+      calculateStepValues();
+      weights.conv1 = state.w1_new;
+      weights.conv2 = state.w2_new;
+      weights.mlp1 = state.w3_new;
+      weights.mlp2 = state.w4_new;
+      epoch++;
+
+      // คำนวณ Forward รอบใหม่เพื่อได้ Loss หลังอัปเดต
+      calculateStepValues();
+
+      history.push({
+        epoch: epoch,
+        loss: state.loss,
+        dw1: state.dw1,
+        dw2: state.dw2,
+        dw3: state.dw3,
+        dw4: state.dw4,
+        w1: weights.conv1,
+        w2: weights.conv2,
+        w3: weights.mlp1,
+        w4: weights.mlp2
+      });
+    }
+
+    /**
+     * กดปุ่ม +1, +10, +50 Epochs
+     */
+    function trainBatch(count) {
+      stopAutoTrain();
+      for (let i = 0; i < count; i++) {
+        executeSingleEpoch();
+      }
+      currentStep = 5;
+      renderAll();
+    }
+
+    /**
+     * เปิด/ปิด Auto Train (เล่นต่อเนื่องอัตโนมัติ)
+     */
+    function toggleAutoTrain() {
+      if (autoTimer) {
+        stopAutoTrain();
+      } else {
+        const btn = document.getElementById('btnAutoTrain');
+        btn.classList.add('running');
+        btn.textContent = '⏸ หยุด (Pause)';
+        autoTimer = setInterval(() => {
+          executeSingleEpoch();
+          currentStep = 5;
+          renderAll();
+        }, 240);
+      }
+    }
+
+    function stopAutoTrain() {
+      if (autoTimer) {
+        clearInterval(autoTimer);
+        autoTimer = null;
+      }
+      const btn = document.getElementById('btnAutoTrain');
+      btn.classList.remove('running');
+      btn.textContent = '▶ Auto Train (เล่นต่อเนื่อง)';
+    }
+
+    /**
+     * ควบคุม Manual Step-by-Step (Step 0 -> 5)
+     */
+    function nextStep() {
+      stopAutoTrain();
+      if (currentStep < 5) {
+        currentStep++;
+        // ถ้าถึง Step 5 ให้บันทึกการอัปเดต Weight เข้าประวัติด้วย
+        if (currentStep === 5) {
+          executeSingleEpoch();
+        }
+        renderAll();
+      } else {
+        // หากอยู่ Step 5 แล้วกดเดินหน้าต่อ ให้เริ่มรอบถัดไปที่ Step 1
+        currentStep = 1;
+        renderAll();
+      }
+    }
+
+    function prevStep() {
+      stopAutoTrain();
+      if (currentStep > 0) {
+        currentStep--;
+        renderAll();
+      }
+    }
+
+    function goToStep(step) {
+      stopAutoTrain();
+      currentStep = step;
+      if (currentStep === 5 && history[history.length - 1]?.epoch !== epoch) {
+        executeSingleEpoch();
+      }
+      renderAll();
+    }
+
+    function setActivation(mode) {
+      stopAutoTrain();
+      activation = mode;
+      document.getElementById('btnSigmoid').className = mode === 'sigmoid' ? 'toggle-btn active-sigmoid' : 'toggle-btn';
+      document.getElementById('btnRelu').className = mode === 'relu' ? 'toggle-btn active-relu' : 'toggle-btn';
+      resetSimulation();
+    }
+
+    function updateLR(val) {
+      lr = parseFloat(val);
+      document.getElementById('lrDisplay').textContent = lr.toFixed(2);
+      renderAll();
+    }
+
+    function resetSimulation() {
+      stopAutoTrain();
+      weights = { conv1: 0.5, conv2: 0.5, mlp1: 0.5, mlp2: 0.5 };
+      epoch = 0;
+      currentStep = 0;
+      calculateStepValues();
+      history = [{
+        epoch: 0,
+        loss: state.loss,
+        dw1: 0,
+        dw2: 0,
+        dw3: 0,
+        dw4: 0,
+        w1: 0.5,
+        w2: 0.5,
+        w3: 0.5,
+        w4: 0.5
+      }];
+      renderAll();
+    }
+
+    /**
+     * อัปเดต UI ทั้งหมดบนหน้าจอ
+     */
+    function renderAll() {
+      calculateStepValues();
+
+      // 1. แถบ Metrics ด้านบน
+      document.getElementById('topEpoch').textContent = epoch;
+      document.getElementById('topYHat').textContent = f6(state.yHat);
+      document.getElementById('topLoss').textContent = f6(state.loss);
+
+      // 2. ปุ่ม Stepper
+      document.getElementById('btnPrevStep').disabled = currentStep === 0;
+      document.getElementById('stepBadge').textContent = `Step ${currentStep} / 5`;
+
+      for (let i = 0; i <= 5; i++) {
+        const pill = document.getElementById(`pill-${i}`);
+        pill.className = 'step-pill';
+        if (i < currentStep) pill.classList.add('done');
+        if (i === currentStep) pill.classList.add('current');
+      }
+
+      // 3. การ์ด 4 ชั้น
+      // ถ้าเพิ่งจบ Step 5 (executeSingleEpoch ไปแล้ว) ให้ดึงค่าล่าสุดจาก history มาแสดงเพื่อให้เลขตรงกับตาราง
+      const latest = history[history.length - 1];
+      const isStep5Committed = currentStep === 5 && latest && latest.epoch === epoch && epoch > 0;
+
+      // คำนวณค่าที่จะแสดงในการ์ดแต่ละใบ
+      const maxAbsDw = Math.max(0.0001, Math.abs(isStep5Committed ? latest.dw4 : state.dw4));
+
+      updateLayerCard('conv1', '#f43f5e',
+        isStep5Committed ? latest.w1 - latest.dw1 : weights.conv1,
+        state.grad1,
+        isStep5Committed ? latest.dw1 : state.dw1,
+        isStep5Committed ? latest.w1 : state.w1_new,
+        currentStep >= 4,
+        currentStep === 4 || currentStep === 5,
+        maxAbsDw
+      );
+
+      updateLayerCard('conv2', '#f59e0b',
+        isStep5Committed ? latest.w2 - latest.dw2 : weights.conv2,
+        state.grad2,
+        isStep5Committed ? latest.dw2 : state.dw2,
+        isStep5Committed ? latest.w2 : state.w2_new,
+        currentStep >= 3,
+        currentStep === 3 || currentStep === 5,
+        maxAbsDw
+      );
+
+      updateLayerCard('mlp1', '#38bdf8',
+        isStep5Committed ? latest.w3 - latest.dw3 : weights.mlp1,
+        state.grad3,
+        isStep5Committed ? latest.dw3 : state.dw3,
+        isStep5Committed ? latest.w3 : state.w3_new,
+        currentStep >= 2,
+        currentStep === 2 || currentStep === 5,
+        maxAbsDw
+      );
+
+      updateLayerCard('mlp2', '#10b981',
+        isStep5Committed ? latest.w4 - latest.dw4 : weights.mlp2,
+        state.grad4,
+        isStep5Committed ? latest.dw4 : state.dw4,
+        isStep5Committed ? latest.w4 : state.w4_new,
+        currentStep >= 1,
+        currentStep === 1 || currentStep === 5,
+        maxAbsDw
+      );
+
+      // 4. กล่องสมการแทนค่าตัวเลขจริง
+      renderMathExplanation();
+
+      // 5. กราฟเส้นและตารางประวัติ
+      drawWeightChart();
+      renderHistoryTable();
+    }
+
+    function updateLayerCard(key, color, wCurr, grad, dw, wNew, isRevealed, isHighlighted, maxRef) {
+      const card = document.getElementById(`card-${key}`);
+      card.className = isHighlighted ? 'layer-card highlighted' : 'layer-card';
+      card.style.borderColor = isHighlighted ? color : '';
+
+      document.getElementById(`val-w-${key}`).textContent = f6(wCurr);
+
+      const gEl = document.getElementById(`val-g-${key}`);
+      const dwEl = document.getElementById(`val-dw-${key}`);
+      const wNewEl = document.getElementById(`val-wnew-${key}`);
+      const barEl = document.getElementById(`bar-${key}`);
+
+      if (!isRevealed) {
+        gEl.textContent = 'รอคำนวณ...';
+        gEl.style.color = '#64748b';
+        dwEl.textContent = '0.000000';
+        dwEl.style.color = '#64748b';
+        wNewEl.textContent = '?';
+        wNewEl.style.color = '#64748b';
+        barEl.style.width = '0%';
+        return;
+      }
+
+      gEl.textContent = fSigned6(grad);
+      gEl.style.color = '#e2e8f0';
+
+      dwEl.textContent = fSigned6(dw);
+      dwEl.style.color = color;
+
+      wNewEl.textContent = f6(wNew);
+      wNewEl.style.color = '#fff';
+
+      const pct = Math.max(2, Math.min(100, (Math.abs(dw) / maxRef) * 100));
+      barEl.style.width = `${pct}%`;
+    }
+
+    /**
+     * แสดงสมการแทนค่าตัวเลขจริงของ Step ปัจจุบัน
+     */
+    function renderMathExplanation() {
+      const titleEl = document.getElementById('mathTitle');
+      const codeEl = document.getElementById('mathCode');
+      const noteEl = document.getElementById('mathNote');
+      const panelEl = document.getElementById('mathPanel');
+
+      const colors = ['#38bdf8', '#10b981', '#38bdf8', '#f59e0b', '#f43f5e', '#a78bfa'];
+      panelEl.style.borderLeftColor = colors[currentStep];
+
+      if (currentStep === 0) {
+        titleEl.textContent = 'Step 0: Forward Pass & Loss — คำนวณจากซ้ายไปขวา (x = 1.0, Target y = 1.0)';
+        codeEl.innerHTML = `
+          a₁ = ${activation}(1.0 × ${f6(weights.conv1)}) = <strong>${f6(state.a1)}</strong> ➔
+          a₂ = ${activation}(a₁ × ${f6(weights.conv2)}) = <strong>${f6(state.a2)}</strong> ➔
+          a₃ = ${activation}(a₂ × ${f6(weights.mlp1)}) = <strong>${f6(state.a3)}</strong> ➔
+          ŷ = <strong>${f6(state.yHat)}</strong><br>
+          Loss L = 0.5 × (ŷ - y)² = 0.5 × (${f6(state.yHat)} - 1.000000)² = <strong style="color:#fda4af;">${f6(state.loss)}</strong> | อนุพันธ์ตั้งต้น ∂L/∂ŷ = <strong style="color:#fda4af;">${fSigned6(state.dL_dy)}</strong>
+        `;
+        noteEl.innerHTML = `โมเดลทายได้ <strong>ŷ = ${f6(state.yHat)}</strong> ซึ่งต่ำกว่าเป้าหมาย <strong>1.000000</strong> จึงเกิดค่าความผิดพลาด <strong>∂L/∂ŷ = ${fSigned6(state.dL_dy)}</strong> พร้อมส่งย้อนกลับใน Step ถัดไป`;
+      } else if (currentStep === 1) {
+        titleEl.textContent = 'Step 1: ย้อนกลับเข้า MLP Layer 2 (w₄) — ชั้นที่อยู่ติดกับ Loss มากที่สุด';
+        codeEl.innerHTML = `
+          • อนุพันธ์ Activation'(z₄) = <strong>${f6(state.d4)}</strong> | δ₄ = (∂L/∂ŷ) × Activation'(z₄) = ${fSigned6(state.dL_dy)} × ${f6(state.d4)} = <strong>${fSigned6(state.delta4)}</strong><br>
+          • Gradient (∂L/∂w₄) = δ₄ × a₃ = ${fSigned6(state.delta4)} × ${f6(state.a3)} = <strong style="color:#10b981;">${fSigned6(state.grad4)}</strong><br>
+          • Delta Weight (Δw₄) = -η × Gradient = -${lr.toFixed(2)} × (${fSigned6(state.grad4)}) = <strong style="color:#10b981;">${fSigned6(state.dw4)}</strong> ➔ w₄_new = <strong>${f6(state.w4_new)}</strong>
+        `;
+        noteEl.innerHTML = `ชั้น <strong>MLP Layer 2</strong> ได้รับสัญญาณ Error เป็นด่านแรก ทำให้ค่า <strong>Δw₄ = ${fSigned6(state.dw4)}</strong> มีขนาดใหญ่และปรับตัวได้เร็วที่สุด`;
+      } else if (currentStep === 2) {
+        titleEl.textContent = 'Step 2: ย้อนกลับเข้า MLP Layer 1 (w₃) — คูณผ่าน w₄ และอนุพันธ์ซ้ำ';
+        codeEl.innerHTML = `
+          • δ₃ = δ₄ × w₄ × Activation'(z₃) = (${fSigned6(state.delta4)}) × ${f6(weights.mlp2)} × ${f6(state.d3)} = <strong>${fSigned6(state.delta3)}</strong><br>
+          • Gradient (∂L/∂w₃) = δ₃ × a₂ = (${fSigned6(state.delta3)}) × ${f6(state.a2)} = <strong style="color:#38bdf8;">${fSigned6(state.grad3)}</strong><br>
+          • Delta Weight (Δw₃) = -${lr.toFixed(2)} × (${fSigned6(state.grad3)}) = <strong style="color:#38bdf8;">${fSigned6(state.dw3)}</strong> ➔ w₃_new = <strong>${f6(state.w3_new)}</strong>
+        `;
+        noteEl.innerHTML = activation === 'sigmoid'
+          ? `เพราะต้องคูณด้วย <strong>w₄ (${f6(weights.mlp2)})</strong> และอนุพันธ์ Sigmoid <strong>(${f6(state.d3)})</strong> ทำให้ <strong>Δw₃</strong> หดเล็กลงเหลือเพียง <strong>${fSigned6(state.dw3)}</strong>`
+          : `ในโหมด <strong>ReLU</strong> อนุพันธ์เป็น <strong>1.000000</strong> เต็มที่ ทำให้สัญญาณไม่ถูกหักลบจาก Activation Function`;
+      } else if (currentStep === 3) {
+        titleEl.textContent = 'Step 3: ย้อนกลับเข้า Conv Layer 2 (w₂) — สัญญาณเริ่มอ่อนแรงอย่างเห็นได้ชัด';
+        codeEl.innerHTML = `
+          • δ₂ = δ₃ × w₃ × Activation'(z₂) = (${fSigned6(state.delta3)}) × ${f6(weights.mlp1)} × ${f6(state.d2)} = <strong>${fSigned6(state.delta2)}</strong><br>
+          • Gradient (∂L/∂w₂) = δ₂ × a₁ = (${fSigned6(state.delta2)}) × ${f6(state.a1)} = <strong style="color:#f59e0b;">${fSigned6(state.grad2)}</strong><br>
+          • Delta Weight (Δw₂) = -${lr.toFixed(2)} × (${fSigned6(state.grad2)}) = <strong style="color:#f59e0b;">${fSigned6(state.dw2)}</strong> ➔ w₂_new = <strong>${f6(state.w2_new)}</strong>
+        `;
+        noteEl.innerHTML = activation === 'sigmoid'
+          ? `สัญญาณถูกคูณด้วยเลขทศนิยมซ้ำเป็นชั้นที่ 3 ทำให้ <strong>Δw₂</strong> เหลือเพียง <strong>${fSigned6(state.dw2)}</strong>`
+          : `สัญญาณยังคงไหลย้อนเข้ามาถึงชั้น Convolution ได้อย่างต่อเนื่อง (<strong>Δw₂ = ${fSigned6(state.dw2)}</strong>)`;
+      } else if (currentStep === 4) {
+        titleEl.textContent = 'Step 4: ย้อนกลับเข้า Conv Layer 1 (w₁) — จุดวิกฤตของ Vanishing Gradient';
+        codeEl.innerHTML = `
+          • δ₁ = δ₂ × w₂ × Activation'(z₁) = (${fSigned6(state.delta2)}) × ${f6(weights.conv2)} × ${f6(state.d1)} = <strong>${fSigned6(state.delta1)}</strong><br>
+          • Gradient (∂L/∂w₁) = δ₁ × x = (${fSigned6(state.delta1)}) × 1.000000 = <strong style="color:#f43f5e;">${fSigned6(state.grad1)}</strong><br>
+          • Delta Weight (Δw₁) = -${lr.toFixed(2)} × (${fSigned6(state.grad1)}) = <strong style="color:#f43f5e;">${fSigned6(state.dw1)}</strong> ➔ w₁_new = <strong>${f6(state.w1_new)}</strong>
+        `;
+        const ratio = Math.abs(state.dw1) > 0 ? Math.round(Math.abs(state.dw4 / state.dw1)) : 0;
+        noteEl.innerHTML = activation === 'sigmoid'
+          ? `🚨 <strong>เกิด Vanishing Gradient!</strong> ค่า <strong>Δw₁ (${fSigned6(state.dw1)})</strong> เล็กกว่า <strong>Δw₄ (${fSigned6(state.dw4)})</strong> ถึงประมาณ <strong>${ratio} เท่า!</strong> ทำให้ตัวกรองชั้นแรกแทบไม่ขยับเลย`
+          : `✅ <strong>ReLU รักษาสัญญาณได้สำเร็จ!</strong> ค่า <strong>Δw₁ (${fSigned6(state.dw1)})</strong> ยังมีขนาดใหญ่พอที่จะอัปเดตตัวกรองชั้นแรกได้จริง`;
+      } else if (currentStep === 5) {
+        const latest = history[history.length - 1];
+        titleEl.textContent = `Step 5: อัปเดต Weight ทุกชั้นเรียบร้อยแล้ว (จบ Epoch ที่ ${epoch})`;
+        codeEl.innerHTML = `
+          สรุป Δw ในรอบนี้: 
+          <span style="color:#f43f5e;">Δw₁ = ${fSigned6(latest.dw1)}</span> | 
+          <span style="color:#f59e0b;">Δw₂ = ${fSigned6(latest.dw2)}</span> | 
+          <span style="color:#38bdf8;">Δw₃ = ${fSigned6(latest.dw3)}</span> | 
+          <span style="color:#10b981;">Δw₄ = ${fSigned6(latest.dw4)}</span><br>
+          ค่า Weight ปัจจุบัน: 
+          <strong>w₁ = ${f6(latest.w1)}</strong> | 
+          <strong>w₂ = ${f6(latest.w2)}</strong> | 
+          <strong>w₃ = ${f6(latest.w3)}</strong> | 
+          <strong>w₄ = ${f6(latest.w4)}</strong>
+        `;
+        noteEl.innerHTML = `👉 กดปุ่ม <strong>"▶ Auto Train (เล่นต่อเนื่อง)"</strong> หรือ <strong>"+50 Epochs"</strong> ด้านบนเพื่อดูเส้นกราฟระยะยาวว่า <strong>w₄</strong> พุ่งขึ้นเร็วแค่ไหนเทียบกับ <strong>w₁</strong> ที่แทบไม่ขยับ!`;
+      }
+    }
+
+    /**
+     * วาดแผนภาพ CNN และแอนิเมชันลูกศร Backpropagation (ขวา -> ซ้าย)
+     */
+    function drawNetworkDiagram() {
+      const canvas = document.getElementById('networkCanvas');
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const width = rect.width - 32;
+      const height = 112;
+
+      if (canvas.width !== Math.floor(width * dpr)) {
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      // ตำแหน่ง 6 โหนด: Input(0), Conv1(1), Conv2(2), MLP1(3), MLP2(4), Loss(5)
+      const nodes = [
+        { x: width * 0.06, label: 'Input', sub: 'x=1.0', color: '#94a3b8' },
+        { x: width * 0.23, label: 'Conv 1', sub: `w₁=${f6(weights.conv1)}`, color: '#f43f5e' },
+        { x: width * 0.41, label: 'Conv 2', sub: `w₂=${f6(weights.conv2)}`, color: '#f59e0b' },
+        { x: width * 0.59, label: 'MLP 1', sub: `w₃=${f6(weights.mlp1)}`, color: '#38bdf8' },
+        { x: width * 0.77, label: 'MLP 2', sub: `w₄=${f6(weights.mlp2)}`, color: '#10b981' },
+        { x: width * 0.94, label: 'Loss', sub: `L=${f6(state.loss)}`, color: '#fda4af' }
+      ];
+
+      const forwardY = 34;
+      const backwardY = 74;
+
+      // 1. วาดเส้น Forward Pass (ซ้าย -> ขวา) ด้านบน
+      for (let i = 0; i < nodes.length - 1; i++) {
+        const x1 = nodes[i].x + 28;
+        const x2 = nodes[i + 1].x - 28;
+        ctx.beginPath();
+        ctx.moveTo(x1, forwardY);
+        ctx.lineTo(x2, forwardY);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // หัวลูกศรขวา
+        ctx.beginPath();
+        ctx.moveTo(x2, forwardY);
+        ctx.lineTo(x2 - 6, forwardY - 4);
+        ctx.lineTo(x2 - 6, forwardY + 4);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
+        ctx.fill();
+      }
+
+      // 2. วาดลูกศร Backpropagation Gradient (ขวา -> ซ้าย) ด้านล่าง
+      // ความหนาแปรผันตามขนาด |Gradient| เทียบกับชั้น MLP 2
+      const refGrad = Math.max(0.0001, Math.abs(state.grad4));
+      const backEdges = [
+        { stepReq: 1, from: 5, to: 4, grad: state.grad4, color: '#10b981' },
+        { stepReq: 2, from: 4, to: 3, grad: state.grad3, color: '#38bdf8' },
+        { stepReq: 3, from: 3, to: 2, grad: state.grad2, color: '#f59e0b' },
+        { stepReq: 4, from: 2, to: 1, grad: state.grad1, color: '#f43f5e' }
+      ];
+
+      backEdges.forEach(edge => {
+        const active = currentStep >= edge.stepReq;
+        const startX = nodes[edge.from].x - 28;
+        const endX = nodes[edge.to].x + 28;
+
+        const ratio = Math.min(1, Math.abs(edge.grad) / refGrad);
+        const lineW = active ? Math.max(1.5, ratio * 9.5) : 2;
+        const alpha = active ? Math.max(0.28, ratio) : 0.14;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(startX, backwardY);
+        ctx.lineTo(endX, backwardY);
+        ctx.strokeStyle = active ? edge.color : '#64748b';
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = lineW;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+
+        // หัวลูกศรชี้ไปทางซ้าย
+        const hs = active ? Math.max(5, lineW * 1.15) : 5;
+        ctx.beginPath();
+        ctx.moveTo(endX - 3, backwardY);
+        ctx.lineTo(endX + hs, backwardY - hs * 0.75);
+        ctx.lineTo(endX + hs, backwardY + hs * 0.75);
+        ctx.closePath();
+        ctx.fillStyle = active ? edge.color : '#64748b';
+        ctx.fill();
+
+        // จุดแสงวิ่งย้อนกลับ (แอนิเมชัน)
+        if (active) {
+          const progress = (animPhase % 100) / 100;
+          const dotX = startX + (endX - startX) * progress;
+          ctx.beginPath();
+          ctx.arc(dotX, backwardY, Math.max(2.5, lineW * 0.65), 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.globalAlpha = Math.max(0.35, ratio);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // ข้อความค่า Gradient ใต้ลูกศร
+        if (active) {
+          ctx.fillStyle = edge.color;
+          ctx.font = 'bold 11px JetBrains Mono, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(`∇=${fSigned6(edge.grad)}`, (startX + endX) / 2, backwardY + 22);
+        }
+      });
+
+      // 3. วาดกล่องโหนดทั้ง 6
+      nodes.forEach((n, idx) => {
+        const boxW = 74;
+        const boxH = 44;
+        const bx = n.x - boxW / 2;
+        const by = 22;
+
+        ctx.fillStyle = '#0b1120';
+        ctx.strokeStyle = n.color;
+        ctx.lineWidth = (idx === 1 && currentStep === 4) ||
+                        (idx === 2 && currentStep === 3) ||
+                        (idx === 3 && currentStep === 2) ||
+                        (idx === 4 && currentStep === 1) ? 3 : 1.5;
+
+        ctx.beginPath();
+        ctx.roundRect(bx, by, boxW, boxH, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 12px Sarabun, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(n.label, n.x, by + 18);
+
+        ctx.fillStyle = n.color;
+        ctx.font = '10px JetBrains Mono, monospace';
+        ctx.fillText(n.sub, n.x, by + 34);
+      });
+    }
+
+    /**
+     * วาดกราฟเส้นติดตามค่า Weight ทั้ง 4 ตัว (w1, w2, w3, w4) ตามจำนวน Epoch
+     */
+    function drawWeightChart() {
+      const canvas = document.getElementById('weightChartCanvas');
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const width = rect.width - 32;
+      const height = 235;
+
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      const padL = 52;
+      const padR = 20;
+      const padT = 20;
+      const padB = 30;
+      const plotW = width - padL - padR;
+      const plotH = height - padT - padB;
+
+      // หาค่า min / max ของ Weight ทั้งหมดเพื่อปรับสเกลแกน Y อัตโนมัติ
+      let minW = 0.45;
+      let maxW = 0.65;
+      history.forEach(item => {
+        minW = Math.min(minW, item.w1, item.w2, item.w3, item.w4);
+        maxW = Math.max(maxW, item.w1, item.w2, item.w3, item.w4);
+      });
+      const marginY = Math.max(0.05, (maxW - minW) * 0.15);
+      minW -= marginY;
+      maxW += marginY;
+
+      const getY = (val) => padT + plotH - ((val - minW) / (maxW - minW)) * plotH;
+      const getX = (idx) => {
+        if (history.length <= 1) return padL + plotW / 2;
+        return padL + (idx / (history.length - 1)) * plotW;
+      };
+
+      // เส้นกริดแนวนอนและแกน Y
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 1;
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.textAlign = 'right';
+
+      const ticks = 4;
+      for (let i = 0; i <= ticks; i++) {
+        const val = minW + ((maxW - minW) * i) / ticks;
+        const y = getY(val);
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(padL + plotW, y);
+        ctx.stroke();
+        ctx.fillText(val.toFixed(3), padL - 6, y + 3);
+      }
+
+      // ป้ายแกน X (Epoch)
+      ctx.textAlign = 'center';
+      ctx.fillText(`Epoch 0`, padL, height - 8);
+      if (history.length > 1) {
+        ctx.fillText(`Epoch ${history[history.length - 1].epoch}`, padL + plotW, height - 8);
+      }
+
+      // วาดเส้นกราฟทั้ง 4 ชั้น
+      const series = [
+        { key: 'w1', color: '#f43f5e' },
+        { key: 'w2', color: '#f59e0b' },
+        { key: 'w3', color: '#38bdf8' },
+        { key: 'w4', color: '#10b981' }
+      ];
+
+      series.forEach(s => {
+        ctx.beginPath();
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = 2.5;
+        history.forEach((item, idx) => {
+          const x = getX(idx);
+          const y = getY(item[s.key]);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+
+        // วาดจุดปลายล่าสุด
+        const lastIdx = history.length - 1;
+        const lx = getX(lastIdx);
+        const ly = getY(history[lastIdx][s.key]);
+        ctx.beginPath();
+        ctx.arc(lx, ly, 4, 0, Math.PI * 2);
+        ctx.fillStyle = s.color;
+        ctx.fill();
+      });
+    }
+
+    /**
+     * อัปเดตตารางบันทึกประวัติแต่ละ Epoch
+     */
+    function renderHistoryTable() {
+      const tbody = document.getElementById('historyTbody');
+      document.getElementById('historyCountText').textContent = `บันทึกแล้ว ${history.length} รายการ`;
+
+      // แสดงล่าสุดไว้บนสุดเพื่อให้อ่านง่ายทันทีโดยไม่ต้องเลื่อนหา
+      const rowsHtml = [...history].reverse().map((row, idx) => {
+        const isLatest = idx === 0;
+        return `
+          <tr class="${isLatest ? 'latest-row' : ''}">
+            <td class="mono">${row.epoch}</td>
+            <td class="mono">${f6(row.loss)}</td>
+            <td class="mono" style="color:#f43f5e;">${fSigned6(row.dw1)}</td>
+            <td class="mono" style="color:#f59e0b;">${fSigned6(row.dw2)}</td>
+            <td class="mono" style="color:#38bdf8;">${fSigned6(row.dw3)}</td>
+            <td class="mono" style="color:#10b981;">${fSigned6(row.dw4)}</td>
+            <td class="mono">${f6(row.w1)}</td>
+            <td class="mono">${f6(row.w2)}</td>
+            <td class="mono">${f6(row.w3)}</td>
+            <td class="mono">${f6(row.w4)}</td>
+          </tr>
+        `;
+      }).join('');
+
+      tbody.innerHTML = rowsHtml;
+    }
+
+    // ลูปแอนิเมชันลูกศรวิ่งย้อนกลับอย่างนุ่มนวล
+    function animationLoop() {
+      animPhase += 1.6;
+      drawNetworkDiagram();
+      requestAnimationFrame(animationLoop);
+    }
+
+    window.addEventListener('resize', () => {
+      drawNetworkDiagram();
+      drawWeightChart();
+    });
+
+    window.onload = function () {
+      resetSimulation();
+      animationLoop();
+    };
+  </script>
+</body>
+</html>

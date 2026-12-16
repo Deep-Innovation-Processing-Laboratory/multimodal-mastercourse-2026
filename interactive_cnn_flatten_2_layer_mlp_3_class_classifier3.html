@@ -1,0 +1,2615 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Interactive CNN + Flatten + 2-Layer MLP 3-Class Classifier</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #0f172a;
+      color: #f1f5f9;
+    }
+    .font-mono-code {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    canvas.pixelated {
+      image-rendering: -moz-crisp-edges;
+      image-rendering: -webkit-crisp-edges;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      opacity: 1;
+    }
+    @keyframes flowDash {
+      to {
+        stroke-dashoffset: -24;
+      }
+    }
+    .animate-flow-line {
+      stroke-dasharray: 6 6;
+      animation: flowDash 0.8s linear infinite;
+    }
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.35); }
+      50% { box-shadow: 0 0 18px 4px rgba(56, 189, 248, 0.55); }
+    }
+    .stage-active-glow {
+      animation: pulseGlow 1.5s infinite;
+      border-color: #38bdf8 !important;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-sky-500/30 selection:text-sky-200">
+
+  <!-- Top Sticky Header -->
+  <header class="bg-slate-900/95 backdrop-blur border-b border-slate-800 sticky top-0 z-40 shadow-lg">
+    <div class="max-w-[1640px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white flex items-center justify-center font-extrabold text-sm shadow-md border border-sky-400/30">
+          CNN+MLP
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold text-white leading-tight flex flex-wrap items-center gap-2">
+            <span>2D CNN &rarr; Flatten &rarr; 2-Layer MLP Classifier</span>
+            <span class="text-xs font-normal px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+              จำลองการสกัดฟีเจอร์และจำแนกรูปทรง 3 คลาส
+            </span>
+          </h1>
+          <p class="text-xs text-slate-400">
+            28&times;28 RGB &bull; 3 Conv Layers (2 Nodes/Layer, 3&times;3, S=1) &rarr; Flatten &rarr; 2 MLP Layers (2 Nodes/Layer) &rarr; 3 Classes
+          </p>
+        </div>
+      </div>
+
+      <!-- Global Controls -->
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <!-- Padding Mode -->
+        <div class="flex items-center bg-slate-800 p-1 rounded-lg border border-slate-700">
+          <span class="px-2 font-medium text-slate-400">Padding:</span>
+          <button id="btnPad1" onclick="setPadding(1)" class="px-2.5 py-1 rounded-md font-semibold bg-sky-600 text-white shadow-sm transition">
+            Same (P=1)
+          </button>
+          <button id="btnPad0" onclick="setPadding(0)" class="px-2.5 py-1 rounded-md font-medium text-slate-300 hover:text-white transition">
+            Valid (P=0)
+          </button>
+        </div>
+
+        <!-- Global Conv Activation -->
+        <div class="flex items-center gap-1.5 bg-slate-800 px-2.5 py-1.5 rounded-lg border border-slate-700">
+          <label for="globalActivation" class="font-medium text-slate-400">Conv Act:</label>
+          <select id="globalActivation" onchange="setAllConvActivations(this.value)" class="bg-slate-900 border border-slate-600 rounded px-2 py-0.5 font-semibold text-sky-300 focus:outline-none focus:border-sky-400">
+            <option value="relu" selected>ReLU</option>
+            <option value="sigmoid">Sigmoid</option>
+            <option value="tanh">Tanh</option>
+            <option value="gelu">GELU</option>
+            <option value="softmax">Softmax (Spatial)</option>
+          </select>
+        </div>
+
+        <!-- Colormap Toggle -->
+        <div class="flex items-center bg-slate-800 p-1 rounded-lg border border-slate-700">
+          <span class="px-2 font-medium text-slate-400">Heatmap:</span>
+          <button id="btnColorCoolWarm" onclick="setColormap('coolwarm')" class="px-2.5 py-1 rounded-md font-semibold bg-sky-600 text-white shadow-sm transition">
+            Cool-Warm (-/0/+)
+          </button>
+          <button id="btnColorGray" onclick="setColormap('grayscale')" class="px-2.5 py-1 rounded-md font-medium text-slate-300 hover:text-white transition">
+            Grayscale
+          </button>
+        </div>
+
+        <!-- Calibrated Weights Restore -->
+        <button onclick="resetToCalibratedSystem()" class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 font-semibold transition flex items-center gap-1.5" title="Restore calibrated CNN+MLP weights for accurate Circle/Rectangular/Cross prediction">
+          <span>&#9881;</span> Calibrated Weights
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Network Architecture Overview Bar -->
+  <section class="bg-slate-950/90 border-b border-slate-800">
+    <div class="max-w-[1640px] mx-auto px-4 py-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div class="flex items-center gap-2">
+          <span class="text-xs font-bold uppercase tracking-wider text-sky-400">End-to-End Architecture Topology (โครงสร้างทั้งระบบ)</span>
+          <span class="text-xs text-slate-400">&bull; Click any Conv Node to inspect 3&times;3 kernels, or scroll down for Flatten &amp; MLP animation</span>
+        </div>
+        <div class="flex items-center gap-3 text-[11px] text-slate-400">
+          <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-blue-500 inline-block"></span> Negative (-)</span>
+          <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-slate-900 border border-slate-600 inline-block"></span> Zero (0)</span>
+          <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block"></span> Positive (+)</span>
+        </div>
+      </div>
+
+      <div id="networkOverviewContainer" class="grid grid-cols-1 md:grid-cols-5 gap-2.5 items-stretch">
+        <!-- Populated dynamically by JS -->
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 1: 2D CONVOLUTIONAL FEATURE EXTRACTOR                         -->
+  <!-- ===================================================================== -->
+  <section class="max-w-[1640px] w-full mx-auto px-4 pt-5 pb-2">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <div class="flex items-center gap-2.5">
+        <span class="px-2.5 py-1 rounded-md bg-sky-500/20 text-sky-300 border border-sky-500/30 text-xs font-bold uppercase tracking-wider">
+          Part 1 &bull; ส่วนที่ 1
+        </span>
+        <h2 class="text-base sm:text-lg font-bold text-white">
+          2D Convolutional Feature Extractor <span class="text-slate-400 font-normal text-sm">(สกัดลักษณะเด่นจากภาพ 28&times;28 RGB ผ่าน 3 เลเยอร์)</span>
+        </h2>
+      </div>
+      <a href="#mlpSection" class="text-xs font-semibold text-amber-400 hover:text-amber-300 flex items-center gap-1 bg-amber-500/10 px-3 py-1.5 rounded-lg border border-amber-500/30 transition">
+        Jump to Flatten &amp; 2-Layer MLP Classifier &darr;
+      </a>
+    </div>
+
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+      <!-- LEFT COLUMN: Input Image & Channel Separator (3 cols) -->
+      <aside class="xl:col-span-3 flex flex-col gap-4">
+        <div class="bg-slate-800/80 rounded-xl border border-slate-700/80 shadow-lg p-4">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h3 class="text-sm font-bold text-white">1. Input Image (28&times;28&times;3)</h3>
+              <p class="text-xs text-slate-400">เลือกพรีเซ็ต วาดรูปทรง หรืออัปโหลดภาพ</p>
+            </div>
+            <label class="cursor-pointer bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-semibold px-2.5 py-1.5 rounded-lg transition">
+              Upload
+              <input type="file" id="imageUploadInput" accept="image/*" class="hidden" onchange="handleImageUpload(event)" />
+            </label>
+          </div>
+
+          <!-- Target Shape Presets (Circle, Rectangular, Cross + Extras) -->
+          <div class="mb-2">
+            <div class="text-[11px] font-semibold text-emerald-400 mb-1.5">Target Shape Presets (ทดสอบทายคลาส &amp; แยกสี RGB):</div>
+            <div class="grid grid-cols-3 gap-1.5 mb-2">
+              <button onclick="loadPreset('circle')" id="preset-circle" class="preset-btn px-1.5 py-2 rounded-lg border text-xs font-bold transition flex flex-col items-center gap-0.5 bg-sky-500/20 border-sky-400 text-sky-200">
+                <span class="text-base leading-none text-cyan-300">&#9711;</span>
+                <span>Circle</span>
+                <span class="text-[9px] font-mono-code text-rose-300">Cyan (R=0)</span>
+              </button>
+              <button onclick="loadPreset('rectangular')" id="preset-rectangular" class="preset-btn px-1.5 py-2 rounded-lg border border-slate-600 bg-slate-900/60 hover:bg-slate-700/60 text-xs font-bold text-slate-300 transition flex flex-col items-center gap-0.5">
+                <span class="text-base leading-none text-amber-300">&#9645;</span>
+                <span>Rectangular</span>
+                <span class="text-[9px] font-mono-code text-sky-300">Yellow (B=0)</span>
+              </button>
+              <button onclick="loadPreset('cross')" id="preset-cross" class="preset-btn px-1.5 py-2 rounded-lg border border-slate-600 bg-slate-900/60 hover:bg-slate-700/60 text-xs font-bold text-slate-300 transition flex flex-col items-center gap-0.5">
+                <span class="text-base leading-none text-fuchsia-400">&#10010;</span>
+                <span>Cross</span>
+                <span class="text-[9px] font-mono-code text-emerald-300">Magenta (G=0)</span>
+              </button>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button onclick="loadPreset('shapes')" id="preset-shapes" class="preset-btn px-2 py-1 rounded-md border border-slate-700 bg-slate-900/40 hover:bg-slate-700/50 text-[11px] font-medium text-slate-300 transition">
+                RGB 3-Shapes
+              </button>
+              <button onclick="loadPreset('house')" id="preset-house" class="preset-btn px-2 py-1 rounded-md border border-slate-700 bg-slate-900/40 hover:bg-slate-700/50 text-[11px] font-medium text-slate-400 transition">
+                House
+              </button>
+              <button onclick="loadPreset('stripes')" id="preset-stripes" class="preset-btn px-2 py-1 rounded-md border border-slate-700 bg-slate-900/40 hover:bg-slate-700/50 text-[11px] font-medium text-slate-400 transition">
+                Stripes
+              </button>
+            </div>
+          </div>
+
+          <!-- Main Composite RGB Canvas + Brush Tools -->
+          <div class="flex flex-col items-center bg-slate-900/80 rounded-xl p-3 border border-slate-700/80 mb-3">
+            <div class="relative">
+              <canvas id="inputCompositeCanvas" width="28" height="28" class="pixelated w-44 h-44 sm:w-48 sm:h-48 border-2 border-slate-600 rounded-lg shadow-inner cursor-crosshair bg-black"></canvas>
+              <div id="inputHoverBadge" class="mt-1.5 text-center font-mono-code text-[11px] text-slate-400">
+                Click or drag to draw pixels
+              </div>
+            </div>
+
+            <!-- Quick Stamp & Brush Palette -->
+            <div class="w-full mt-2 pt-2 border-t border-slate-700/80">
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-[11px] font-semibold text-slate-300">Brush Color (เลือกสีแท้ RGB):</span>
+                <button onclick="clearInputCanvas()" class="text-[11px] text-rose-400 hover:underline font-medium">Clear Canvas</button>
+              </div>
+              <div class="grid grid-cols-8 gap-1" id="brushPalette">
+                <button onclick="setBrushColor(255, 0, 0, this)" class="brush-btn h-6 rounded-md border-2 border-white shadow-sm" style="background: #ff0000;" title="Pure Red (255,0,0)"></button>
+                <button onclick="setBrushColor(0, 255, 0, this)" class="brush-btn h-6 rounded-md border border-slate-600" style="background: #00ff00;" title="Pure Green (0,255,0)"></button>
+                <button onclick="setBrushColor(0, 0, 255, this)" class="brush-btn h-6 rounded-md border border-slate-600" style="background: #0000ff;" title="Pure Blue (0,0,255)"></button>
+                <button onclick="setBrushColor(0, 217, 255, this)" class="brush-btn h-6 rounded-md border border-slate-600" style="background: #00d9ff;" title="Cyan (R=0)"></button>
+                <button onclick="setBrushColor(255, 217, 0, this)" class="brush-btn h-6 rounded-md border border-slate-600" style="background: #ffd900;" title="Yellow (B=0)"></button>
+                <button onclick="setBrushColor(255, 0, 255, this)" class="brush-btn h-6 rounded-md border border-slate-600" style="background: #ff00ff;" title="Magenta (G=0)"></button>
+                <button onclick="setBrushColor(255, 255, 255, this)" class="brush-btn h-6 rounded-md border border-slate-600" style="background: #ffffff;" title="White (255,255,255)"></button>
+                <button onclick="setBrushColor(0, 0, 0, this)" class="brush-btn h-6 rounded-md border border-slate-600" style="background: #000000;" title="Eraser (0,0,0)"></button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Separated RGB Channels -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-bold text-slate-200">Separated RGB Channels [0, 1]</span>
+              <span class="text-[11px] text-slate-400">Fixed Scale (ไม่ยืดสเกล)</span>
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <div class="bg-rose-950/30 border border-rose-500/30 rounded-lg p-1.5 flex flex-col items-center">
+                <span class="text-[10px] font-bold text-rose-400 mb-1">Channel R</span>
+                <canvas id="inputChannelR" width="28" height="28" class="pixelated w-16 h-16 border border-rose-500/40 rounded bg-black"></canvas>
+                <span id="inputRangeR" class="text-[9px] font-mono-code text-rose-300/90 mt-1">[0.00, 0.00]</span>
+              </div>
+              <div class="bg-emerald-950/30 border border-emerald-500/30 rounded-lg p-1.5 flex flex-col items-center">
+                <span class="text-[10px] font-bold text-emerald-400 mb-1">Channel G</span>
+                <canvas id="inputChannelG" width="28" height="28" class="pixelated w-16 h-16 border border-emerald-500/40 rounded bg-black"></canvas>
+                <span id="inputRangeG" class="text-[9px] font-mono-code text-emerald-300/90 mt-1">[0.00, 0.85]</span>
+              </div>
+              <div class="bg-sky-950/30 border border-sky-500/30 rounded-lg p-1.5 flex flex-col items-center">
+                <span class="text-[10px] font-bold text-sky-400 mb-1">Channel B</span>
+                <canvas id="inputChannelB" width="28" height="28" class="pixelated w-16 h-16 border border-sky-500/40 rounded bg-black"></canvas>
+                <span id="inputRangeB" class="text-[9px] font-mono-code text-sky-300/90 mt-1">[0.00, 1.00]</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- RIGHT AREA: Conv Node Editor + Pipeline Visualizer (9 cols) -->
+      <div class="xl:col-span-9 flex flex-col gap-4">
+        <!-- Selected Conv Node Kernel Editor -->
+        <div class="bg-slate-800/80 rounded-xl border border-slate-700/80 shadow-lg p-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-3 mb-3 border-b border-slate-700/80">
+            <div class="flex items-center gap-3">
+              <span id="selectedNodeBadge" class="px-3 py-1 rounded-lg bg-sky-600 text-white font-bold text-sm shadow-sm">
+                Conv Layer 1 &bull; Node 0
+              </span>
+              <div>
+                <h3 class="text-sm font-bold text-white">2. 3&times;3 Kernel Weights &amp; Bias Editor (ปรับค่าน้ำหนักเคอร์เนลเรียลไทม์)</h3>
+                <p id="selectedNodeSubtitle" class="text-xs text-slate-400">
+                  3 input channels (R, G, B) &rarr; three 3&times;3 kernels + 1 scalar bias
+                </p>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+              <!-- Layer Activation Selector -->
+              <div class="flex items-center gap-1.5 bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-700">
+                <label for="layerActivationSelect" class="text-xs font-semibold text-slate-300">Layer Act:</label>
+                <select id="layerActivationSelect" onchange="setSelectedLayerActivation(this.value)" class="bg-slate-800 border border-slate-600 rounded px-2 py-0.5 text-xs font-bold text-sky-300 focus:outline-none">
+                  <option value="relu">ReLU</option>
+                  <option value="sigmoid">Sigmoid</option>
+                  <option value="tanh">Tanh</option>
+                  <option value="gelu">GELU</option>
+                  <option value="softmax">Softmax (Spatial)</option>
+                </select>
+              </div>
+
+              <!-- Bias Editor -->
+              <div class="flex items-center gap-1.5 bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-700">
+                <label for="biasInput" class="text-xs font-bold text-slate-300">Bias (b):</label>
+                <button onclick="nudgeBias(-0.1)" class="w-6 h-6 rounded bg-slate-800 border border-slate-600 hover:bg-slate-700 font-bold text-slate-200 text-xs">-</button>
+                <input id="biasInput" type="number" step="0.1" value="0" onchange="updateBias(this.value)" oninput="updateBias(this.value)" class="w-16 text-center font-mono-code text-xs font-semibold bg-slate-800 border border-slate-600 text-white rounded py-1" />
+                <button onclick="nudgeBias(0.1)" class="w-6 h-6 rounded bg-slate-800 border border-slate-600 hover:bg-slate-700 font-bold text-slate-200 text-xs">+</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="kernelEditorsContainer" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <!-- Step-by-Step Conv Node Pipeline (Before Summing vs After Summing & Activation) -->
+        <div class="bg-slate-800/80 rounded-xl border border-slate-700/80 shadow-lg p-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-3 mb-3 border-b border-slate-700/80">
+            <div>
+              <h3 class="text-sm font-bold text-white">
+                3. Conv Node Pipeline: Before Summing vs. After Summing &amp; Activation
+              </h3>
+              <p class="text-xs text-slate-400">
+                ดูผลลัพธ์แยกแต่ละเคอร์เนล (ก่อนรวม) และหลังรวมบวกไบแอส + แอคติเวชัน ที่ตำแหน่ง <span id="activeCoordLabel" class="font-mono-code font-bold text-sky-400">(y=14, x=14)</span>
+              </p>
+            </div>
+
+            <!-- Sliding Window Playback Controls -->
+            <div class="flex flex-wrap items-center gap-1.5 bg-slate-900 p-1.5 rounded-xl border border-slate-700 text-xs">
+              <button id="btnPlayPause" onclick="toggleConvPlay()" class="px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold shadow-sm transition flex items-center gap-1">
+                <span id="playIcon">&#9654;</span> <span id="playText">Scan 3&times;3</span>
+              </button>
+              <button onclick="stepConvPixel(-1)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold text-slate-200">
+                &larr; Prev
+              </button>
+              <button onclick="stepConvPixel(1)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold text-slate-200">
+                Next &rarr;
+              </button>
+              <select id="scanSpeed" class="bg-slate-800 border border-slate-600 rounded-lg px-2 py-1 font-medium text-slate-200">
+                <option value="180">Slow</option>
+                <option value="60" selected>Normal</option>
+                <option value="15">Fast</option>
+              </select>
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-600 cursor-pointer select-none">
+                <input type="checkbox" id="progressiveRevealToggle" onchange="toggleProgressiveReveal(this.checked)" class="rounded text-sky-500" />
+                <span class="font-semibold text-slate-200">Progressive</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="pipelineVisualizerContainer" class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+            <!-- Populated dynamically -->
+          </div>
+
+          <!-- Compact Collapsible Math Breakdown -->
+          <details class="mt-3 bg-slate-900/80 rounded-xl border border-slate-700/80 p-3">
+            <summary class="cursor-pointer text-xs font-bold text-sky-300 flex items-center justify-between select-none">
+              <span>&#128269; Show Position-by-Position 3&times;3 Dot-Product Math Breakdown at Active Pixel (คลิกเพื่อดูสูตรคำนวณทีละช่อง)</span>
+              <span class="font-mono-code text-[11px] text-slate-400" id="mathFormulaSummary">A(y,x) = Act(&Sigma;(In_c * K_c) + b)</span>
+            </summary>
+            <div id="mathBreakdownContainer" class="mt-3 overflow-x-auto">
+              <!-- Populated dynamically -->
+            </div>
+          </details>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- ANIMATED CONNECTOR BRIDGE: CONV LAYER 3 -> FLATTEN                    -->
+  <!-- ===================================================================== -->
+  <div class="max-w-[1640px] w-full mx-auto px-4 py-2">
+    <div class="relative flex flex-col items-center justify-center py-2">
+      <svg class="w-full max-w-2xl h-14 overflow-visible" viewBox="0 0 600 56">
+        <defs>
+          <linearGradient id="bridgeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#38bdf8" />
+            <stop offset="50%" stop-color="#f59e0b" />
+            <stop offset="100%" stop-color="#10b981" />
+          </linearGradient>
+        </defs>
+        <!-- Left path from Conv L3 Node 0 -->
+        <path d="M 180 4 C 180 28, 300 24, 300 50" fill="none" stroke="url(#bridgeGrad)" stroke-width="2.5" class="animate-flow-line" />
+        <!-- Right path from Conv L3 Node 1 -->
+        <path d="M 420 4 C 420 28, 300 24, 300 50" fill="none" stroke="url(#bridgeGrad)" stroke-width="2.5" class="animate-flow-line" />
+        <circle cx="300" cy="50" r="5" fill="#f59e0b" />
+      </svg>
+      <div class="bg-slate-900 border border-amber-500/40 text-amber-300 px-4 py-1 rounded-full text-xs font-bold shadow-md -mt-2">
+        Conv Layer 3 Output (2 Feature Maps) &rarr; Flatten into 1D Vector &rarr; 2-Layer MLP Classifier
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 2: FLATTEN -> 2-LAYER MLP -> 3-CLASS OUTPUT CLASSIFIER        -->
+  <!-- ===================================================================== -->
+  <section id="mlpSection" class="max-w-[1640px] w-full mx-auto px-4 pb-10">
+    <!-- Section 2 Header + Pipeline Animation Controller -->
+    <div class="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 rounded-2xl border border-slate-700 p-4 mb-4 shadow-xl">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-2.5 mb-1">
+            <span class="px-2.5 py-1 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold uppercase tracking-wider">
+              Part 2 &bull; ส่วนที่ 2
+            </span>
+            <h2 class="text-base sm:text-xl font-extrabold text-white">
+              Flatten &rarr; 2-Layer MLP (2 Nodes/Layer) &rarr; Output Linear Layer (3 Classes)
+            </h2>
+          </div>
+          <p class="text-xs text-slate-300">
+            นำผลลัพธ์จาก 2D Conv Layer 3 มาคลี่เป็นเวกเตอร์ 1 มิติ (Flatten) ส่งเข้า MLP 2 ชั้น (ชั้นละ 2 โหนด) และทายผล 3 รูปทรง: <strong class="text-sky-300">Circle</strong>, <strong class="text-amber-300">Rectangular</strong>, <strong class="text-emerald-300">Cross</strong>
+          </p>
+        </div>
+
+        <!-- Master Pipeline Animation Controls -->
+        <div class="flex flex-wrap items-center gap-2 bg-slate-950/80 p-2 rounded-xl border border-slate-700">
+          <button id="btnPlayMlpPipeline" onclick="toggleMlpAnimation()" class="px-4 py-2 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-extrabold text-xs shadow-md transition flex items-center gap-1.5">
+            <span id="mlpPlayIcon">&#9654;</span>
+            <span id="mlpPlayText">Play Full Pipeline Animation</span>
+          </button>
+          <button onclick="stepMlpStage()" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 font-semibold text-xs transition">
+            Step Stage &rarr;
+          </button>
+          <button onclick="resetMlpAnimation()" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-600 font-medium text-xs transition">
+            Reset
+          </button>
+          <select id="mlpAnimSpeed" class="bg-slate-800 border border-slate-600 rounded-lg px-2 py-2 text-xs font-semibold text-slate-200">
+            <option value="1.5">1.5x Fast</option>
+            <option value="1" selected>1.0x Normal</option>
+            <option value="0.5">0.5x Slow</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Stage Progress Pill Bar -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 pt-3 border-t border-slate-700/70 text-xs">
+        <div id="stagePill0" class="px-3 py-1.5 rounded-lg bg-slate-800/80 border border-slate-700 flex items-center justify-between">
+          <span class="font-bold text-sky-300">Stage 1: 2D &rarr; 1D Flatten</span>
+          <span id="stageStatus0" class="font-mono-code text-[11px] text-emerald-400">Ready</span>
+        </div>
+        <div id="stagePill1" class="px-3 py-1.5 rounded-lg bg-slate-800/80 border border-slate-700 flex items-center justify-between">
+          <span class="font-bold text-amber-300">Stage 2: MLP Layer 1 (2 Nodes)</span>
+          <span id="stageStatus1" class="font-mono-code text-[11px] text-emerald-400">Ready</span>
+        </div>
+        <div id="stagePill2" class="px-3 py-1.5 rounded-lg bg-slate-800/80 border border-slate-700 flex items-center justify-between">
+          <span class="font-bold text-purple-300">Stage 3: MLP Layer 2 (2 Nodes)</span>
+          <span id="stageStatus2" class="font-mono-code text-[11px] text-emerald-400">Ready</span>
+        </div>
+        <div id="stagePill3" class="px-3 py-1.5 rounded-lg bg-slate-800/80 border border-slate-700 flex items-center justify-between">
+          <span class="font-bold text-emerald-300">Stage 4: 3-Class Prediction</span>
+          <span id="stageStatus3" class="font-mono-code text-[11px] text-emerald-400">Ready</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4-STAGE MLP PIPELINE GRID -->
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+
+      <!-- STAGE 1: FLATTEN VISUALIZER (3 cols) -->
+      <div id="stageCard0" class="xl:col-span-3 bg-slate-800/85 rounded-xl border border-slate-700 p-4 flex flex-col justify-between transition-all">
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-sky-400">Stage 1 &bull; Flatten</span>
+            <span id="flattenDimBadge" class="font-mono-code text-[11px] bg-sky-500/15 text-sky-300 px-2 py-0.5 rounded border border-sky-500/30">
+              2&times;28&times;28 = 1568
+            </span>
+          </div>
+          <h3 class="text-sm font-bold text-white mb-1">2D Feature Maps &rarr; 1D Vector</h3>
+          <p class="text-xs text-slate-400 mb-3">
+            คลี่ตาราง 2D จาก Conv Layer 3 (Node 0 และ Node 1) เรียงต่อกันเป็นแถวยาว 1 มิติ
+          </p>
+
+          <!-- Source Conv Layer 3 Maps with Flatten Scan Cursor -->
+          <div class="grid grid-cols-2 gap-2.5 bg-slate-900/90 p-2.5 rounded-xl border border-slate-700 mb-3">
+            <div class="flex flex-col items-center">
+              <span class="text-[11px] font-bold text-sky-300 mb-1">Conv L3 &bull; Node 0</span>
+              <canvas id="flatSourceCanvas0" width="28" height="28" class="pixelated w-24 h-24 border border-slate-600 rounded bg-black"></canvas>
+              <span class="text-[10px] font-mono-code text-slate-400 mt-1" id="flatRange0">idx: 0..783</span>
+            </div>
+            <div class="flex flex-col items-center">
+              <span class="text-[11px] font-bold text-indigo-300 mb-1">Conv L3 &bull; Node 1</span>
+              <canvas id="flatSourceCanvas1" width="28" height="28" class="pixelated w-24 h-24 border border-slate-600 rounded bg-black"></canvas>
+              <span class="text-[10px] font-mono-code text-slate-400 mt-1" id="flatRange1">idx: 784..1567</span>
+            </div>
+          </div>
+
+          <!-- 1D Flattened Strip Visualizer -->
+          <div class="bg-slate-900/90 p-2.5 rounded-xl border border-slate-700">
+            <div class="flex items-center justify-between text-[11px] mb-1">
+              <span class="font-bold text-slate-200">1D Flattened Vector (x)</span>
+              <span id="flattenProgressText" class="font-mono-code text-sky-400">100%</span>
+            </div>
+            <canvas id="flattenStripCanvas" width="392" height="36" class="w-full h-9 rounded border border-slate-600 cursor-crosshair bg-slate-950"></canvas>
+            <div class="flex justify-between text-[10px] font-mono-code text-slate-400 mt-1">
+              <span>[0] Node 0</span>
+              <span id="flattenMidLabel">[784] Node 1</span>
+              <span id="flattenEndLabel">[1567]</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Flatten Cursor Readout -->
+        <div id="flattenCursorReadout" class="mt-3 p-2.5 rounded-lg bg-slate-950 border border-slate-700 font-mono-code text-[11px] text-slate-300">
+          Hover or animate to trace 2D (y,x) &rarr; 1D [idx]
+        </div>
+      </div>
+
+      <!-- STAGE 2: MLP LAYER 1 (2 NODES) + SPATIAL WEIGHT HEATMAPS (3 cols) -->
+      <div id="stageCard1" class="xl:col-span-3 bg-slate-800/85 rounded-xl border border-slate-700 p-4 flex flex-col justify-between transition-all">
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-amber-400">Stage 2 &bull; MLP Layer 1</span>
+            <div class="flex items-center gap-1">
+              <span class="text-[10px] text-slate-400">Act:</span>
+              <select id="mlpL1ActSelect" onchange="setMlpActivation(0, this.value)" class="bg-slate-900 border border-slate-600 rounded px-1.5 py-0.5 text-[11px] font-bold text-amber-300">
+                <option value="tanh" selected>Tanh</option>
+                <option value="relu">ReLU</option>
+                <option value="sigmoid">Sigmoid</option>
+                <option value="gelu">GELU</option>
+              </select>
+            </div>
+          </div>
+          <h3 class="text-sm font-bold text-white mb-1">Dense Layer 1 (2 Nodes)</h3>
+          <p class="text-xs text-slate-400 mb-3">
+            รับเวกเตอร์ Flatten คูณกับน้ำหนักเชิงพื้นที่ (Reshaped 2D Weights) เพื่อจับลักษณะโครงสร้างหลัก
+          </p>
+
+          <!-- MLP L1 Node 0 & Node 1 Cards -->
+          <div class="space-y-3" id="mlpLayer1CardsContainer">
+            <!-- Populated dynamically by JS -->
+          </div>
+        </div>
+
+        <div class="mt-3 p-2 rounded-lg bg-amber-950/30 border border-amber-500/30 text-[11px] text-amber-200">
+          <strong>Semantic Role:</strong> Node 0 วัดความสมดุลกึ่งกลาง vs ขอบ (แยก <em>Cross</em>), Node 1 วัดมุมฉาก vs ส่วนโค้ง (แยก <em>Rectangular</em> vs <em>Circle</em>)
+        </div>
+      </div>
+
+      <!-- STAGE 3: MLP LAYER 2 (2 NODES) + INTERACTIVE SVG GRAPH & WEIGHTS (3 cols) -->
+      <div id="stageCard2" class="xl:col-span-3 bg-slate-800/85 rounded-xl border border-slate-700 p-4 flex flex-col justify-between transition-all">
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-purple-400">Stage 3 &bull; MLP Layer 2</span>
+            <div class="flex items-center gap-1">
+              <span class="text-[10px] text-slate-400">Act:</span>
+              <select id="mlpL2ActSelect" onchange="setMlpActivation(1, this.value)" class="bg-slate-900 border border-slate-600 rounded px-1.5 py-0.5 text-[11px] font-bold text-purple-300">
+                <option value="tanh" selected>Tanh</option>
+                <option value="relu">ReLU</option>
+                <option value="sigmoid">Sigmoid</option>
+                <option value="gelu">GELU</option>
+              </select>
+            </div>
+          </div>
+          <h3 class="text-sm font-bold text-white mb-1">Dense Layer 2 (2 Nodes)</h3>
+          <p class="text-xs text-slate-400 mb-2">
+            รับค่าจาก MLP L1 (2 โหนด) ผ่านเส้นน้ำหนักปรับค่าได้แบบเรียลไทม์
+          </p>
+
+          <!-- Interactive SVG Neural Diagram: MLP L1 (2) -> MLP L2 (2) -->
+          <div class="bg-slate-900/95 rounded-xl border border-slate-700 p-2 mb-3">
+            <svg id="mlpL2GraphSvg" class="w-full h-44" viewBox="0 0 300 175">
+              <!-- Populated dynamically by JS -->
+            </svg>
+          </div>
+
+          <!-- Editable Weights & Biases for MLP Layer 2 -->
+          <div id="mlpL2EditorsContainer" class="space-y-2">
+            <!-- Populated dynamically by JS -->
+          </div>
+        </div>
+
+        <div class="mt-3 flex justify-end">
+          <button onclick="randomizeMlpWeights()" class="text-[11px] px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 font-semibold transition">
+            Randomize MLP L2 &amp; Out Weights
+          </button>
+        </div>
+      </div>
+
+      <!-- STAGE 4: OUTPUT LINEAR LAYER (3 CLASSES) + PREDICTION RESULT (3 cols) -->
+      <div id="stageCard3" class="xl:col-span-3 bg-slate-800/85 rounded-xl border border-slate-700 p-4 flex flex-col justify-between transition-all">
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-emerald-400">Stage 4 &bull; Output Layer</span>
+            <div class="flex items-center gap-1">
+              <span class="text-[10px] text-slate-400">Act:</span>
+              <select id="mlpOutActSelect" onchange="setOutputActivation(this.value)" class="bg-slate-900 border border-slate-600 rounded px-1.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                <option value="softmax" selected>Softmax</option>
+                <option value="sigmoid">Sigmoid</option>
+              </select>
+            </div>
+          </div>
+          <h3 class="text-sm font-bold text-white mb-1">Linear Layer (3 Classes)</h3>
+          <p class="text-xs text-slate-400 mb-3">
+            คำนวณคะแนนดิบ (Logits) และแปลงเป็นความน่าจะเป็นของทั้ง 3 คลาส
+          </p>
+
+          <!-- Winning Prediction Banner -->
+          <div id="predictionResultBanner" class="mb-3 p-3 rounded-xl bg-gradient-to-br from-emerald-950/90 to-slate-900 border-2 border-emerald-500/60 shadow-lg">
+            <!-- Populated dynamically by JS -->
+          </div>
+
+          <!-- 3 Class Probability Bars + Inline Weight Editors -->
+          <div id="outputClassesContainer" class="space-y-2.5">
+            <!-- Populated dynamically by JS -->
+          </div>
+        </div>
+
+        <div id="outputEquationBox" class="mt-3 p-2 rounded-lg bg-slate-950 border border-slate-700 font-mono-code text-[10px] text-slate-400">
+          z_k = w_{k,0}·h^{(2)}_0 + w_{k,1}·h^{(2)}_1 + b_k
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <script>
+    // =========================================================================
+    // 1. GLOBAL CONSTANTS & STATE
+    // =========================================================================
+    const IMG_SIZE = 28;
+
+    const KERNEL_PRESETS = {
+      identity:  [[0, 0, 0], [0, 1, 0], [0, 0, 0]],
+      sobelX:    [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]],
+      sobelY:    [[-1, -2, -1], [0, 0, 0], [1, 2, 1]],
+      laplacian: [[0, -1, 0], [-1, 4, -1], [0, -1, 0]],
+      sharpen:   [[0, -1, 0], [-1, 5, -1], [0, -1, 0]],
+      blur:      [[0.11, 0.11, 0.11], [0.11, 0.11, 0.11], [0.11, 0.11, 0.11]],
+      zeros:     [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
+      random:    null
+    };
+
+    const CLASS_META = [
+      {
+        name: 'Circle',
+        thai: 'วงกลม',
+        icon: '&#9711;',
+        colorHex: '#38bdf8',
+        badgeBg: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+        barBg: 'bg-gradient-to-r from-sky-500 to-cyan-400'
+      },
+      {
+        name: 'Rectangular',
+        thai: 'สี่เหลี่ยม',
+        icon: '&#9645;',
+        colorHex: '#f59e0b',
+        badgeBg: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+        barBg: 'bg-gradient-to-r from-amber-500 to-yellow-400'
+      },
+      {
+        name: 'Cross',
+        thai: 'กากบาท / บวก',
+        icon: '&#10010;',
+        colorHex: '#10b981',
+        badgeBg: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+        barBg: 'bg-gradient-to-r from-emerald-500 to-teal-400'
+      }
+    ];
+
+    // Input image stored as 3 channels (R, G, B), each 28x28 Float32Array in [0, 1]
+    const inputChannels = [
+      new Float32Array(IMG_SIZE * IMG_SIZE),
+      new Float32Array(IMG_SIZE * IMG_SIZE),
+      new Float32Array(IMG_SIZE * IMG_SIZE)
+    ];
+
+    // CNN + MLP Network Configuration
+    const network = {
+      padding: 1, // 1 = Same (28x28), 0 = Valid (26->24->22)
+      colormap: 'coolwarm',
+      layers: [
+        // Conv Layer 1: 2 nodes, 3 input channels (R, G, B) — Classic Edge Detectors
+        {
+          activation: 'relu',
+          nodes: [
+            {
+              role: 'Vertical Edge (Sobel X)',
+              // Node 0: Vertical Edge Detector (Sobel X) across R, G, B
+              kernels: [
+                [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]],
+                [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]],
+                [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]]
+              ],
+              bias: 0.0
+            },
+            {
+              role: 'Horizontal Edge (Sobel Y)',
+              // Node 1: Horizontal Edge Detector (Sobel Y) across R, G, B
+              kernels: [
+                [[-1, -2, -1], [0, 0, 0], [1, 2, 1]],
+                [[-1, -2, -1], [0, 0, 0], [1, 2, 1]],
+                [[-1, -2, -1], [0, 0, 0], [1, 2, 1]]
+              ],
+              bias: 0.0
+            }
+          ]
+        },
+        // Conv Layer 2: 2 nodes, 2 input channels (Vertical Edges + Horizontal Edges)
+        {
+          activation: 'relu',
+          nodes: [
+            {
+              role: 'Closed Contour (V+H)',
+              // Node 0: Combines Vertical + Horizontal Edges into a full closed contour
+              kernels: [
+                [[0.15, 0.30, 0.15], [0.30, 0.60, 0.30], [0.15, 0.30, 0.15]],
+                [[0.15, 0.30, 0.15], [0.30, 0.60, 0.30], [0.15, 0.30, 0.15]]
+              ],
+              bias: 0.0
+            },
+            {
+              role: 'Sharp Outline (Laplacian)',
+              // Node 1: High-contrast Corner & Edge Outline Detector
+              kernels: [
+                [[0.0, -0.35, 0.0], [-0.35, 1.50, -0.35], [0.0, -0.35, 0.0]],
+                [[0.0, -0.35, 0.0], [-0.35, 1.50, -0.35], [0.0, -0.35, 0.0]]
+              ],
+              bias: 0.0
+            }
+          ]
+        },
+        // Conv Layer 3: 2 nodes, 2 input channels from Layer 2 -> feeds Flatten!
+        {
+          activation: 'relu',
+          nodes: [
+            {
+              role: 'Structural Edge Map',
+              // Node 0: Structural Edge & Junction Map
+              kernels: [
+                [[0.10, 0.20, 0.10], [0.20, 0.45, 0.20], [0.10, 0.20, 0.10]],
+                [[0.05, 0.10, 0.05], [0.10, 0.25, 0.10], [0.05, 0.10, 0.05]]
+              ],
+              bias: 0.0
+            },
+            {
+              role: 'Corner & Edge Detail',
+              // Node 1: Crisp Corner & High-Frequency Edge Detail
+              kernels: [
+                [[-0.10, -0.15, -0.10], [-0.15, 1.10, -0.15], [-0.10, -0.15, -0.10]],
+                [[0.10, 0.20, 0.10], [0.20, 0.55, 0.20], [0.10, 0.20, 0.10]]
+              ],
+              bias: 0.0
+            }
+          ]
+        }
+      ],
+      // MLP Configuration (Flatten -> MLP L1 [2 nodes] -> MLP L2 [2 nodes] -> Output [3 classes])
+      mlp: {
+        l1Activation: 'tanh',
+        l2Activation: 'tanh',
+        outActivation: 'softmax', // 'softmax' or 'sigmoid'
+        // L1 weights are dynamically calibrated to match current flatDim (2 * outSize * outSize)
+        l1Weights: [new Float32Array(1568), new Float32Array(1568)],
+        l1Bias: [0.0, -0.15],
+        // L2 weights: 2 nodes, each takes 2 inputs from L1
+        l2Weights: [
+          [2.4, -0.4],
+          [-0.4, 2.4]
+        ],
+        l2Bias: [0.0, 0.0],
+        // Output linear layer: 3 classes (Circle, Rectangular, Cross), each takes 2 inputs from L2
+        outWeights: [
+          [-2.5, -2.8], // Circle: low crossness (h0 < 0), low cornerness (h1 < 0)
+          [-2.2,  3.2], // Rectangular: low crossness (h0 < 0), high cornerness (h1 > 0)
+          [ 3.4, -0.3]  // Cross: high inner-cross edge score (h0 > 0)
+        ],
+        outBias: [0.20, 0.20, 0.30]
+      }
+    };
+
+    // Cached Forward Pass Data
+    let forwardCache = {
+      conv: [[], [], []],
+      flatten: {
+        vector: new Float32Array(1568),
+        len: 1568,
+        mapSize: 28
+      },
+      mlp: {
+        l1Z: [0, 0],
+        l1A: [0, 0],
+        l2Z: [0, 0],
+        l2A: [0, 0],
+        outZ: [0, 0, 0],
+        outProb: [0.33, 0.33, 0.33],
+        predIdx: 0
+      }
+    };
+
+    // UI & Animation State
+    const uiState = {
+      selectedLayer: 0,
+      selectedNode: 0,
+      activeY: 14,
+      activeX: 14,
+      isConvPlaying: false,
+      convTimer: null,
+      progressiveReveal: false,
+      brushColor: [255, 0, 0],
+      isDrawing: false,
+      // Section 2 MLP Pipeline Animation State
+      mlpAnim: {
+        isPlaying: false,
+        activeStage: -1, // -1 = idle/complete, 0 = flatten, 1 = MLP L1, 2 = MLP L2, 3 = Output
+        progress: 1.0,   // 0..1 within active stage
+        rafId: null,
+        lastTs: 0,
+        hoverFlatIdx: -1
+      }
+    };
+
+    // =========================================================================
+    // 2. CALIBRATED SPATIAL WEIGHTS FOR 3-CLASS SHAPE RECOGNITION (EDGE-BASED)
+    // =========================================================================
+    function calibrateMlpWeightsForSize(mapSize) {
+      const area = mapSize * mapSize;
+      const totalDim = 2 * area;
+      const w0 = new Float32Array(totalDim);
+      const w1 = new Float32Array(totalDim);
+
+      const center = (mapSize - 1) / 2.0;
+      const scaleRatio = mapSize / 28.0;
+
+      for (let c = 0; c < 2; c++) {
+        const chGain = c === 0 ? 1.0 : 0.75;
+        for (let y = 0; y < mapSize; y++) {
+          for (let x = 0; x < mapSize; x++) {
+            const idx = c * area + y * mapSize + x;
+            const dx = (x - center) / scaleRatio;
+            const dy = (y - center) / scaleRatio;
+            const r = Math.hypot(dx, dy);
+            const absDx = Math.abs(dx);
+            const absDy = Math.abs(dy);
+
+            // Node 0: Cross inner-junction & arm edge detector vs outer diagonal edges
+            const inCrossCore = absDx <= 3.6 && absDy <= 3.6;
+            const inOuterDiagonal = absDx >= 4.2 && absDy >= 4.2;
+
+            if (inCrossCore) {
+              w0[idx] = 0.16 * chGain;
+            } else if (inOuterDiagonal) {
+              w0[idx] = -0.07 * chGain;
+            } else {
+              w0[idx] = 0.0;
+            }
+
+            // Node 1: Rectangular 4-corner edge detector vs circular mid-ring arc edges
+            const isRectCorner = (absDx >= 6.3 && absDx <= 10.2) && (absDy >= 6.3 && absDy <= 10.2);
+            const isCircleArc = (r >= 5.2 && r <= 8.2 && absDx >= 2.8 && absDy >= 2.8) && !isRectCorner;
+
+            if (isRectCorner) {
+              w1[idx] = 0.13 * chGain;
+            } else if (isCircleArc) {
+              w1[idx] = -0.085 * chGain;
+            } else {
+              w1[idx] = 0.0;
+            }
+          }
+        }
+      }
+
+      network.mlp.l1Weights = [w0, w1];
+      network.mlp.l1Bias = [0.0, -0.15];
+      network.mlp.l2Weights = [
+        [2.4, -0.4],
+        [-0.4, 2.4]
+      ];
+      network.mlp.l2Bias = [0.0, 0.0];
+      network.mlp.outWeights = [
+        [-2.5, -2.8], // Circle
+        [-2.2,  3.2], // Rectangular
+        [ 3.4, -0.3]  // Cross
+      ];
+      network.mlp.outBias = [0.20, 0.20, 0.30];
+    }
+
+    function resetToCalibratedSystem() {
+      network.padding = 1;
+      network.layers[0].activation = 'relu';
+      network.layers[1].activation = 'relu';
+      network.layers[2].activation = 'relu';
+
+      // Layer 1: Sobel X (Vertical Edge) & Sobel Y (Horizontal Edge)
+      network.layers[0].nodes[0].kernels = [
+        [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]],
+        [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]],
+        [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]]
+      ];
+      network.layers[0].nodes[0].bias = 0.0;
+
+      network.layers[0].nodes[1].kernels = [
+        [[-1, -2, -1], [0, 0, 0], [1, 2, 1]],
+        [[-1, -2, -1], [0, 0, 0], [1, 2, 1]],
+        [[-1, -2, -1], [0, 0, 0], [1, 2, 1]]
+      ];
+      network.layers[0].nodes[1].bias = 0.0;
+
+      // Layer 2: Closed Contour (V+H) & Sharp Outline (Laplacian)
+      network.layers[1].nodes[0].kernels = [
+        [[0.15, 0.30, 0.15], [0.30, 0.60, 0.30], [0.15, 0.30, 0.15]],
+        [[0.15, 0.30, 0.15], [0.30, 0.60, 0.30], [0.15, 0.30, 0.15]]
+      ];
+      network.layers[1].nodes[0].bias = 0.0;
+
+      network.layers[1].nodes[1].kernels = [
+        [[0.0, -0.35, 0.0], [-0.35, 1.50, -0.35], [0.0, -0.35, 0.0]],
+        [[0.0, -0.35, 0.0], [-0.35, 1.50, -0.35], [0.0, -0.35, 0.0]]
+      ];
+      network.layers[1].nodes[1].bias = 0.0;
+
+      // Layer 3: Structural Edge Map & Corner/Edge Detail
+      network.layers[2].nodes[0].kernels = [
+        [[0.10, 0.20, 0.10], [0.20, 0.45, 0.20], [0.10, 0.20, 0.10]],
+        [[0.05, 0.10, 0.05], [0.10, 0.25, 0.10], [0.05, 0.10, 0.05]]
+      ];
+      network.layers[2].nodes[0].bias = 0.0;
+
+      network.layers[2].nodes[1].kernels = [
+        [[-0.10, -0.15, -0.10], [-0.15, 1.10, -0.15], [-0.10, -0.15, -0.10]],
+        [[0.10, 0.20, 0.10], [0.20, 0.55, 0.20], [0.10, 0.20, 0.10]]
+      ];
+      network.layers[2].nodes[1].bias = 0.0;
+
+      network.mlp.l1Activation = 'tanh';
+      network.mlp.l2Activation = 'tanh';
+      network.mlp.outActivation = 'softmax';
+      document.getElementById('mlpL1ActSelect').value = 'tanh';
+      document.getElementById('mlpL2ActSelect').value = 'tanh';
+      document.getElementById('mlpOutActSelect').value = 'softmax';
+      document.getElementById('globalActivation').value = 'relu';
+
+      setPadding(1);
+      calibrateMlpWeightsForSize(28);
+      recomputeAndRenderAll();
+    }
+
+    function randomizeMlpWeights() {
+      for (let j = 0; j < 2; j++) {
+        for (let i = 0; i < 2; i++) {
+          network.mlp.l2Weights[j][i] = Math.round((Math.random() * 4 - 2) * 10) / 10;
+        }
+        network.mlp.l2Bias[j] = Math.round((Math.random() * 1 - 0.5) * 10) / 10;
+      }
+      for (let k = 0; k < 3; k++) {
+        for (let j = 0; j < 2; j++) {
+          network.mlp.outWeights[k][j] = Math.round((Math.random() * 5 - 2.5) * 10) / 10;
+        }
+        network.mlp.outBias[k] = Math.round((Math.random() * 1 - 0.5) * 10) / 10;
+      }
+      recomputeAndRenderAll();
+    }
+
+    // =========================================================================
+    // 3. PRESET SHAPES & INPUT DRAWING
+    // =========================================================================
+    function loadPreset(name) {
+      document.querySelectorAll('.preset-btn').forEach(btn => {
+        if (['circle', 'rectangular', 'cross'].includes(btn.id.replace('preset-', ''))) {
+          btn.className = 'preset-btn px-1.5 py-2 rounded-lg border border-slate-600 bg-slate-900/60 hover:bg-slate-700/60 text-xs font-bold text-slate-300 transition flex flex-col items-center gap-0.5';
+        } else {
+          btn.className = 'preset-btn px-2 py-1 rounded-md border border-slate-700 bg-slate-900/40 hover:bg-slate-700/50 text-[11px] font-medium text-slate-400 transition';
+        }
+      });
+
+      const activeBtn = document.getElementById(`preset-${name}`);
+      if (activeBtn) {
+        if (['circle', 'rectangular', 'cross'].includes(name)) {
+          activeBtn.className = 'preset-btn px-1.5 py-2 rounded-lg border-2 border-sky-400 bg-sky-500/20 text-xs font-extrabold text-white transition flex flex-col items-center gap-0.5 shadow-md';
+        } else {
+          activeBtn.className = 'preset-btn px-2 py-1 rounded-md border border-sky-400 bg-sky-500/20 text-[11px] font-bold text-sky-200 transition';
+        }
+      }
+
+      const R = inputChannels[0];
+      const G = inputChannels[1];
+      const B = inputChannels[2];
+      // Strict pure black (0.00, 0.00, 0.00) background so missing channels stay strictly 0.000
+      R.fill(0.0);
+      G.fill(0.0);
+      B.fill(0.0);
+
+      const cx = 13.5, cy = 13.5;
+
+      if (name === 'circle') {
+        // Pure Cyan Circle (R=0.00, G=0.85, B=1.00) -> Channel R is 0.00 everywhere!
+        for (let y = 0; y < 28; y++) {
+          for (let x = 0; x < 28; x++) {
+            const idx = y * 28 + x;
+            const r = Math.hypot(x - cx, y - cy);
+            if (r >= 5.2 && r <= 8.8) {
+              R[idx] = 0.00; G[idx] = 0.85; B[idx] = 1.00;
+            }
+          }
+        }
+      } else if (name === 'rectangular') {
+        // Pure Yellow Hollow Rectangle (R=1.00, G=0.85, B=0.00) -> Channel B is 0.00 everywhere!
+        for (let y = 0; y < 28; y++) {
+          for (let x = 0; x < 28; x++) {
+            const idx = y * 28 + x;
+            const inOuter = x >= 5 && x <= 22 && y >= 5 && y <= 22;
+            const inInner = x >= 8 && x <= 19 && y >= 8 && y <= 19;
+            if (inOuter && !inInner) {
+              R[idx] = 1.00; G[idx] = 0.85; B[idx] = 0.00;
+            }
+          }
+        }
+      } else if (name === 'cross') {
+        // Pure Magenta Cross (R=1.00, G=0.00, B=1.00) -> Channel G is 0.00 everywhere!
+        for (let y = 0; y < 28; y++) {
+          for (let x = 0; x < 28; x++) {
+            const idx = y * 28 + x;
+            const vBar = Math.abs(x - cx) <= 1.8 && y >= 4 && y <= 23;
+            const hBar = Math.abs(y - cy) <= 1.8 && x >= 4 && x <= 23;
+            if (vBar || hBar) {
+              R[idx] = 1.00; G[idx] = 0.00; B[idx] = 1.00;
+            }
+          }
+        }
+      } else if (name === 'shapes') {
+        // RGB 3-Shapes: Pure Red Cross (top-left), Pure Green Circle (top-right), Pure Blue Rectangle (bottom-center)
+        for (let y = 0; y < 28; y++) {
+          for (let x = 0; x < 28; x++) {
+            const idx = y * 28 + x;
+            if ((Math.abs(x - 7) <= 1 && y >= 3 && y <= 11) || (Math.abs(y - 7) <= 1 && x >= 3 && x <= 11)) {
+              R[idx] = 1.0; G[idx] = 0.0; B[idx] = 0.0;
+            }
+            const rG = Math.hypot(x - 20, y - 7);
+            if (rG >= 2.5 && rG <= 4.5) {
+              R[idx] = 0.0; G[idx] = 1.0; B[idx] = 0.0;
+            }
+            const inBOuter = x >= 9 && x <= 18 && y >= 16 && y <= 24;
+            const inBInner = x >= 11 && x <= 16 && y >= 18 && y <= 22;
+            if (inBOuter && !inBInner) {
+              R[idx] = 0.0; G[idx] = 0.0; B[idx] = 1.0;
+            }
+          }
+        }
+      } else if (name === 'house') {
+        for (let y = 0; y < 28; y++) {
+          for (let x = 0; x < 28; x++) {
+            const idx = y * 28 + x;
+            if (y < 21) { R[idx] = 0.0; G[idx] = 0.65; B[idx] = 1.0; }
+            else { R[idx] = 0.0; G[idx] = 0.85; B[idx] = 0.15; }
+            if (Math.hypot(x - 22, y - 5) <= 2.8) { R[idx] = 1.0; G[idx] = 0.90; B[idx] = 0.0; }
+            if (y >= 6 && y <= 12 && Math.abs(x - 12) <= (y - 6) + 1) { R[idx] = 1.0; G[idx] = 0.0; B[idx] = 0.0; }
+            if (x >= 7 && x <= 17 && y >= 13 && y <= 21) { R[idx] = 0.95; G[idx] = 0.95; B[idx] = 0.95; }
+            if (x >= 11 && x <= 13 && y >= 17 && y <= 21) { R[idx] = 0.0; G[idx] = 0.25; B[idx] = 1.0; }
+          }
+        }
+      } else if (name === 'stripes') {
+        for (let y = 0; y < 28; y++) {
+          for (let x = 0; x < 28; x++) {
+            const idx = y * 28 + x;
+            if (y < 9 && x % 4 < 2) { R[idx] = 1.0; G[idx] = 0.0; B[idx] = 0.0; }
+            else if (y >= 9 && y < 18 && y % 4 < 2) { R[idx] = 0.0; G[idx] = 1.0; B[idx] = 0.0; }
+            else if (y >= 18 && (x + y) % 5 < 2) { R[idx] = 0.0; G[idx] = 0.0; B[idx] = 1.0; }
+          }
+        }
+      }
+
+      recomputeAndRenderAll();
+    }
+
+    function clearInputCanvas() {
+      inputChannels[0].fill(0.0);
+      inputChannels[1].fill(0.0);
+      inputChannels[2].fill(0.0);
+      recomputeAndRenderAll();
+    }
+
+    function setBrushColor(r, g, b, btnEl) {
+      uiState.brushColor = [r, g, b];
+      document.querySelectorAll('.brush-btn').forEach(btn => {
+        btn.classList.remove('border-2', 'border-white', 'scale-105');
+        btn.classList.add('border', 'border-slate-600');
+      });
+      if (btnEl) {
+        btnEl.classList.remove('border', 'border-slate-600');
+        btnEl.classList.add('border-2', 'border-white', 'scale-105');
+      }
+    }
+
+    function handleImageUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const img = new Image();
+        img.onload = function() {
+          const offCanvas = document.createElement('canvas');
+          offCanvas.width = IMG_SIZE;
+          offCanvas.height = IMG_SIZE;
+          const ctx = offCanvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, IMG_SIZE, IMG_SIZE);
+          const imgData = ctx.getImageData(0, 0, IMG_SIZE, IMG_SIZE).data;
+          for (let i = 0; i < IMG_SIZE * IMG_SIZE; i++) {
+            inputChannels[0][i] = imgData[i * 4] / 255.0;
+            inputChannels[1][i] = imgData[i * 4 + 1] / 255.0;
+            inputChannels[2][i] = imgData[i * 4 + 2] / 255.0;
+          }
+          recomputeAndRenderAll();
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    // =========================================================================
+    // 4. CONVOLUTION, ACTIVATION, FLATTEN & MLP FORWARD PASS
+    // =========================================================================
+    function convolve2D(inputMap, inSize, kernel3x3, padding) {
+      const outSize = inSize - 3 + 2 * padding + 1;
+      const out = new Float32Array(outSize * outSize);
+
+      for (let oy = 0; oy < outSize; oy++) {
+        for (let ox = 0; ox < outSize; ox++) {
+          let sum = 0;
+          for (let ky = 0; ky < 3; ky++) {
+            const iy = oy + ky - padding;
+            if (iy < 0 || iy >= inSize) continue;
+            const rowOffset = iy * inSize;
+            const kRow = kernel3x3[ky];
+            for (let kx = 0; kx < 3; kx++) {
+              const ix = ox + kx - padding;
+              if (ix < 0 || ix >= inSize) continue;
+              sum += inputMap[rowOffset + ix] * kRow[kx];
+            }
+          }
+          out[oy * outSize + ox] = sum;
+        }
+      }
+      return { out, outSize };
+    }
+
+    function applyScalarActivation(z, actType) {
+      if (actType === 'relu') {
+        return z > 0 ? z : 0;
+      } else if (actType === 'sigmoid') {
+        const clamped = Math.max(-30, Math.min(30, z));
+        return 1.0 / (1.0 + Math.exp(-clamped));
+      } else if (actType === 'tanh') {
+        return Math.tanh(z);
+      } else if (actType === 'gelu') {
+        const c = Math.sqrt(2.0 / Math.PI);
+        return 0.5 * z * (1.0 + Math.tanh(c * (z + 0.044715 * z * z * z)));
+      }
+      return z;
+    }
+
+    function applyMapActivation(summedMap, actType) {
+      const len = summedMap.length;
+      const out = new Float32Array(len);
+
+      if (actType === 'softmax') {
+        let maxVal = -Infinity;
+        for (let i = 0; i < len; i++) {
+          if (summedMap[i] > maxVal) maxVal = summedMap[i];
+        }
+        let expSum = 0;
+        for (let i = 0; i < len; i++) {
+          const e = Math.exp(Math.max(-30, summedMap[i] - maxVal));
+          out[i] = e;
+          expSum += e;
+        }
+        const denom = expSum > 0 ? expSum : 1;
+        for (let i = 0; i < len; i++) {
+          out[i] /= denom;
+        }
+        return out;
+      }
+
+      for (let i = 0; i < len; i++) {
+        out[i] = applyScalarActivation(summedMap[i], actType);
+      }
+      return out;
+    }
+
+    function runFullForwardPass() {
+      const pad = network.padding;
+
+      // 1. 3-Layer 2D Convolution Forward Pass
+      for (let l = 0; l < 3; l++) {
+        const currentInputs = l === 0
+          ? inputChannels
+          : [forwardCache.conv[l - 1][0].activatedMap, forwardCache.conv[l - 1][1].activatedMap];
+        const inSize = l === 0 ? IMG_SIZE : forwardCache.conv[l - 1][0].outSize;
+        const actType = network.layers[l].activation;
+
+        forwardCache.conv[l] = [];
+
+        for (let n = 0; n < 2; n++) {
+          const nodeCfg = network.layers[l].nodes[n];
+          const perKernelMaps = [];
+          const outSize = inSize - 3 + 2 * pad + 1;
+          const summedMap = new Float32Array(outSize * outSize);
+          summedMap.fill(nodeCfg.bias);
+
+          for (let c = 0; c < nodeCfg.kernels.length; c++) {
+            const { out } = convolve2D(currentInputs[c], inSize, nodeCfg.kernels[c], pad);
+            perKernelMaps.push(out);
+            for (let i = 0; i < summedMap.length; i++) {
+              summedMap[i] += out[i];
+            }
+          }
+
+          const activatedMap = applyMapActivation(summedMap, actType);
+          forwardCache.conv[l][n] = {
+            inputs: currentInputs,
+            inSize,
+            outSize,
+            perKernelMaps,
+            summedMap,
+            activatedMap
+          };
+        }
+      }
+
+      // 2. Flatten Layer (Conv Layer 3 Node 0 + Node 1 -> 1D Vector)
+      const l3MapSize = forwardCache.conv[2][0].outSize;
+      const area = l3MapSize * l3MapSize;
+      const flatLen = 2 * area;
+
+      if (!network.mlp.l1Weights[0] || network.mlp.l1Weights[0].length !== flatLen) {
+        calibrateMlpWeightsForSize(l3MapSize);
+      }
+
+      const flatVector = new Float32Array(flatLen);
+      flatVector.set(forwardCache.conv[2][0].activatedMap, 0);
+      flatVector.set(forwardCache.conv[2][1].activatedMap, area);
+
+      forwardCache.flatten = {
+        vector: flatVector,
+        len: flatLen,
+        mapSize: l3MapSize
+      };
+
+      // 3. MLP Layer 1 (2 Nodes)
+      const l1Z = [0, 0];
+      const l1A = [0, 0];
+      for (let j = 0; j < 2; j++) {
+        const w = network.mlp.l1Weights[j];
+        let sum = network.mlp.l1Bias[j];
+        for (let i = 0; i < flatLen; i++) {
+          sum += w[i] * flatVector[i];
+        }
+        l1Z[j] = sum;
+        l1A[j] = applyScalarActivation(sum, network.mlp.l1Activation);
+      }
+
+      // 4. MLP Layer 2 (2 Nodes)
+      const l2Z = [0, 0];
+      const l2A = [0, 0];
+      for (let j = 0; j < 2; j++) {
+        const w = network.mlp.l2Weights[j];
+        const sum = network.mlp.l2Bias[j] + w[0] * l1A[0] + w[1] * l1A[1];
+        l2Z[j] = sum;
+        l2A[j] = applyScalarActivation(sum, network.mlp.l2Activation);
+      }
+
+      // 5. Output Linear Layer (3 Classes: Circle, Rectangular, Cross)
+      const outZ = [0, 0, 0];
+      for (let k = 0; k < 3; k++) {
+        const w = network.mlp.outWeights[k];
+        outZ[k] = network.mlp.outBias[k] + w[0] * l2A[0] + w[1] * l2A[1];
+      }
+
+      let outProb = [0.333, 0.333, 0.333];
+      if (network.mlp.outActivation === 'softmax') {
+        const maxZ = Math.max(...outZ);
+        const exps = outZ.map(z => Math.exp(Math.max(-30, z - maxZ)));
+        const sumE = exps[0] + exps[1] + exps[2];
+        outProb = exps.map(e => e / (sumE || 1));
+      } else {
+        outProb = outZ.map(z => applyScalarActivation(z, 'sigmoid'));
+      }
+
+      let predIdx = 0;
+      if (outProb[1] > outProb[predIdx]) predIdx = 1;
+      if (outProb[2] > outProb[predIdx]) predIdx = 2;
+
+      forwardCache.mlp = {
+        l1Z,
+        l1A,
+        l2Z,
+        l2A,
+        outZ,
+        outProb,
+        predIdx
+      };
+    }
+
+    // =========================================================================
+    // 5. CANVAS RENDERING HELPERS (FIXED ABSOLUTE SCALE & TRUE RGB CHANNELS)
+    // =========================================================================
+    function getMinMax(arr) {
+      let min = Infinity, max = -Infinity;
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i] < min) min = arr[i];
+        if (arr[i] > max) max = arr[i];
+      }
+      if (min === Infinity) { min = 0; max = 0; }
+      return { min, max };
+    }
+
+    function getAbsMax(arr) {
+      let absMax = 0;
+      for (let i = 0; i < arr.length; i++) {
+        const a = Math.abs(arr[i]);
+        if (a > absMax) absMax = a;
+      }
+      return absMax;
+    }
+
+    function valueToRGB(val, absMax, minVal, maxVal, colormap, rgbChannel = -1) {
+      if (rgbChannel === 0) {
+        if (val >= 0) {
+          const v = Math.round(Math.max(0, Math.min(1, val / Math.max(1.0, absMax))) * 255);
+          return [v, 0, 0];
+        } else {
+          const neg = Math.round(Math.max(0, Math.min(1, Math.abs(val) / Math.max(1.0, absMax))) * 180);
+          return [0, Math.round(neg * 0.45), neg];
+        }
+      }
+      if (rgbChannel === 1) {
+        if (val >= 0) {
+          const v = Math.round(Math.max(0, Math.min(1, val / Math.max(1.0, absMax))) * 255);
+          return [0, v, 0];
+        } else {
+          const neg = Math.round(Math.max(0, Math.min(1, Math.abs(val) / Math.max(1.0, absMax))) * 180);
+          return [Math.round(neg * 0.65), 0, neg];
+        }
+      }
+      if (rgbChannel === 2) {
+        if (val >= 0) {
+          const v = Math.round(Math.max(0, Math.min(1, val / Math.max(1.0, absMax))) * 255);
+          return [0, 0, v];
+        } else {
+          const neg = Math.round(Math.max(0, Math.min(1, Math.abs(val) / Math.max(1.0, absMax))) * 180);
+          return [neg, Math.round(neg * 0.55), 0];
+        }
+      }
+
+      if (colormap === 'grayscale') {
+        const scale = Math.max(1.0, absMax);
+        const norm = Math.max(0, Math.min(1, val / scale));
+        const g = Math.round(norm * 255);
+        return [g, g, g];
+      } else {
+        const scale = absMax > 1e-6 ? absMax : 1.0;
+        const norm = Math.max(-1, Math.min(1, val / scale));
+        if (Math.abs(norm) < 1e-5) {
+          return [5, 8, 17];
+        } else if (norm < 0) {
+          const t = Math.abs(norm);
+          return [
+            Math.round(5 + t * 32),
+            Math.round(8 + t * 115),
+            Math.round(17 + t * 238)
+          ];
+        } else {
+          const t = norm;
+          return [
+            Math.round(5 + t * 250),
+            Math.round(8 + t * (t > 0.5 ? 190 : 75)),
+            Math.round(17 + t * (t > 0.7 ? 140 : 25))
+          ];
+        }
+      }
+    }
+
+    function renderFeatureMapToCanvas(canvas, data, size, options = {}) {
+      if (!canvas) return;
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      const imgData = ctx.createImageData(size, size);
+      const px = imgData.data;
+
+      const { min, max } = getMinMax(data);
+      const absMax = options.fixedAbsMax !== undefined
+        ? options.fixedAbsMax
+        : Math.max(Math.abs(min), Math.abs(max));
+      const revealLimit = options.revealLimit !== undefined ? options.revealLimit : size * size;
+      const rgbChannel = options.rgbChannel !== undefined ? options.rgbChannel : -1;
+
+      for (let i = 0; i < size * size; i++) {
+        if (i > revealLimit) {
+          const y = Math.floor(i / size);
+          const x = i % size;
+          const checker = (x + y) % 2 === 0 ? 30 : 20;
+          px[i * 4] = checker;
+          px[i * 4 + 1] = checker + 8;
+          px[i * 4 + 2] = checker + 18;
+          px[i * 4 + 3] = 255;
+        } else {
+          const [r, g, b] = valueToRGB(
+            data[i],
+            absMax,
+            min,
+            max,
+            options.forceColormap || network.colormap,
+            rgbChannel
+          );
+          px[i * 4] = r;
+          px[i * 4 + 1] = g;
+          px[i * 4 + 2] = b;
+          px[i * 4 + 3] = 255;
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+
+      if (options.highlightCoord) {
+        const { y, x } = options.highlightCoord;
+        if (y >= 0 && y < size && x >= 0 && x < size) {
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 0.85;
+          ctx.strokeRect(x + 0.1, y + 0.1, 0.8, 0.8);
+        }
+      }
+
+      if (options.highlightWindow3x3) {
+        const { oy, ox, padding } = options.highlightWindow3x3;
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 0.85;
+        ctx.strokeRect(ox - padding + 0.1, oy - padding + 0.1, 2.8, 2.8);
+      }
+    }
+
+    function renderInputCanvases() {
+      const compCanvas = document.getElementById('inputCompositeCanvas');
+      const ctx = compCanvas.getContext('2d');
+      const imgData = ctx.createImageData(IMG_SIZE, IMG_SIZE);
+      const px = imgData.data;
+
+      for (let i = 0; i < IMG_SIZE * IMG_SIZE; i++) {
+        px[i * 4] = Math.round(inputChannels[0][i] * 255);
+        px[i * 4 + 1] = Math.round(inputChannels[1][i] * 255);
+        px[i * 4 + 2] = Math.round(inputChannels[2][i] * 255);
+        px[i * 4 + 3] = 255;
+      }
+      ctx.putImageData(imgData, 0, 0);
+
+      const chIds = ['inputChannelR', 'inputChannelG', 'inputChannelB'];
+      const rangeIds = ['inputRangeR', 'inputRangeG', 'inputRangeB'];
+      const tints = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+      for (let c = 0; c < 3; c++) {
+        const cCanvas = document.getElementById(chIds[c]);
+        const cCtx = cCanvas.getContext('2d');
+        const cImg = cCtx.createImageData(IMG_SIZE, IMG_SIZE);
+        const cPx = cImg.data;
+        for (let i = 0; i < IMG_SIZE * IMG_SIZE; i++) {
+          const v = inputChannels[c][i];
+          cPx[i * 4] = Math.round(v * 255 * tints[c][0]);
+          cPx[i * 4 + 1] = Math.round(v * 255 * tints[c][1]);
+          cPx[i * 4 + 2] = Math.round(v * 255 * tints[c][2]);
+          cPx[i * 4 + 3] = 255;
+        }
+        cCtx.putImageData(cImg, 0, 0);
+
+        const { min, max } = getMinMax(inputChannels[c]);
+        const rEl = document.getElementById(rangeIds[c]);
+        if (rEl) rEl.textContent = `[${min.toFixed(2)}, ${max.toFixed(2)}]`;
+      }
+    }
+
+    // =========================================================================
+    // 6. SECTION 1 RENDERERS (OVERVIEW, KERNELS, CONV PIPELINE)
+    // =========================================================================
+    function renderNetworkOverview() {
+      const container = document.getElementById('networkOverviewContainer');
+      const l1Size = forwardCache.conv[0][0].outSize;
+      const l2Size = forwardCache.conv[1][0].outSize;
+      const l3Size = forwardCache.conv[2][0].outSize;
+      const layerSizes = [l1Size, l2Size, l3Size];
+      const inCounts = [3, 2, 2];
+
+      let html = `
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between">
+          <div>
+            <div class="text-xs font-bold text-slate-200">Input Tensor</div>
+            <div class="text-[11px] font-mono-code text-slate-400">28&times;28&times;3 RGB</div>
+            <div class="text-[10px] text-sky-400 mt-1">3 Channels &rarr; Conv 1</div>
+          </div>
+          <canvas id="overviewInputThumb" width="28" height="28" class="pixelated w-11 h-11 rounded border border-slate-700"></canvas>
+        </div>
+      `;
+
+      for (let l = 0; l < 3; l++) {
+        const actName = network.layers[l].activation.toUpperCase();
+        html += `
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-2.5 flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-bold text-white">Conv L${l + 1} <span class="text-[10px] font-normal text-slate-400">(${layerSizes[l]}&times;${layerSizes[l]}&times;2)</span></span>
+              <span class="text-[10px] font-mono-code px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700">${actName}</span>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+        `;
+        for (let n = 0; n < 2; n++) {
+          const isSelected = uiState.selectedLayer === l && uiState.selectedNode === n;
+          const nodeRole = network.layers[l].nodes[n].role || `${inCounts[l]}×(3×3)`;
+          const borderClass = isSelected
+            ? 'border-sky-400 bg-sky-950/60 ring-1 ring-sky-400'
+            : 'border-slate-700 bg-slate-950/70 hover:border-slate-500';
+          html += `
+            <button onclick="selectNode(${l}, ${n})" class="flex items-center gap-1.5 p-1.5 rounded-lg border transition text-left ${borderClass}">
+              <canvas id="overviewThumb_L${l}_N${n}" width="${layerSizes[l]}" height="${layerSizes[l]}" class="pixelated w-9 h-9 rounded border border-slate-700 shrink-0"></canvas>
+              <div class="min-w-0">
+                <div class="text-[11px] font-bold ${isSelected ? 'text-sky-300' : 'text-slate-200'} truncate">Node ${n}</div>
+                <div class="text-[9px] text-slate-400 truncate" title="${nodeRole}">${nodeRole}</div>
+              </div>
+            </button>
+          `;
+        }
+        html += `</div></div>`;
+      }
+
+      const predIdx = forwardCache.mlp.predIdx;
+      const predMeta = CLASS_META[predIdx];
+      const predPct = (forwardCache.mlp.outProb[predIdx] * 100).toFixed(1);
+      html += `
+        <a href="#mlpSection" class="bg-gradient-to-br from-slate-900 to-emerald-950/50 border border-emerald-500/40 hover:border-emerald-400 rounded-xl p-2.5 flex flex-col justify-between transition">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-emerald-300">Flatten &rarr; MLP &rarr; Out</span>
+            <span class="text-[10px] font-mono-code text-slate-400">${forwardCache.flatten.len}&rarr;2&rarr;2&rarr;3</span>
+          </div>
+          <div class="flex items-center justify-between mt-1">
+            <div>
+              <div class="text-[10px] text-slate-400">Predicted Class:</div>
+              <div class="text-xs font-extrabold text-white">${predMeta.name} (${predPct}%)</div>
+            </div>
+            <span class="text-xl text-emerald-400">${predMeta.icon}</span>
+          </div>
+        </a>
+      `;
+
+      container.innerHTML = html;
+
+      const inThumb = document.getElementById('overviewInputThumb');
+      if (inThumb) inThumb.getContext('2d').drawImage(document.getElementById('inputCompositeCanvas'), 0, 0);
+
+      for (let l = 0; l < 3; l++) {
+        for (let n = 0; n < 2; n++) {
+          const thumb = document.getElementById(`overviewThumb_L${l}_N${n}`);
+          const nodeRes = forwardCache.conv[l][n];
+          renderFeatureMapToCanvas(thumb, nodeRes.activatedMap, nodeRes.outSize);
+        }
+      }
+    }
+
+    function getChannelNames(layerIdx) {
+      if (layerIdx === 0) {
+        return [
+          { name: 'Channel R (Red)', badge: 'bg-rose-500/20 text-rose-300 border-rose-500/40' },
+          { name: 'Channel G (Green)', badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
+          { name: 'Channel B (Blue)', badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40' }
+        ];
+      } else {
+        return [
+          { name: `Conv L${layerIdx} &bull; Node 0`, badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
+          { name: `Conv L${layerIdx} &bull; Node 1`, badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40' }
+        ];
+      }
+    }
+
+    function getWeightCellTint(val) {
+      if (val > 0.01) {
+        const intensity = Math.min(1, val / 2.5);
+        return `rgba(244, 63, 94, ${0.18 + intensity * 0.42})`;
+      } else if (val < -0.01) {
+        const intensity = Math.min(1, Math.abs(val) / 2.5);
+        return `rgba(56, 189, 248, ${0.18 + intensity * 0.42})`;
+      }
+      return 'rgba(15, 23, 42, 0.85)';
+    }
+
+    function renderKernelEditors() {
+      const l = uiState.selectedLayer;
+      const n = uiState.selectedNode;
+      const nodeCfg = network.layers[l].nodes[n];
+      const chNames = getChannelNames(l);
+      const nodeRole = nodeCfg.role ? ` • ${nodeCfg.role}` : '';
+
+      document.getElementById('selectedNodeBadge').textContent = `Conv Layer ${l + 1} • Node ${n}${nodeRole}`;
+      document.getElementById('selectedNodeSubtitle').textContent =
+        l === 0
+          ? '3 input channels (R, G, B) → three 3×3 edge-detection kernels + 1 scalar bias'
+          : `2 input feature maps from Conv Layer ${l} → two 3×3 kernels + 1 scalar bias`;
+
+      document.getElementById('layerActivationSelect').value = network.layers[l].activation;
+      document.getElementById('biasInput').value = nodeCfg.bias;
+
+      const container = document.getElementById('kernelEditorsContainer');
+      container.className = l === 0
+        ? 'grid grid-cols-1 md:grid-cols-3 gap-4'
+        : 'grid grid-cols-1 md:grid-cols-2 gap-4';
+
+      let html = '';
+      for (let c = 0; c < nodeCfg.kernels.length; c++) {
+        const k = nodeCfg.kernels[c];
+        html += `
+          <div class="bg-slate-900/90 rounded-xl border border-slate-700 p-3 flex flex-col justify-between">
+            <div class="flex flex-wrap items-center justify-between gap-1.5 mb-2">
+              <span class="text-xs font-bold px-2 py-0.5 rounded border ${chNames[c].badge}">
+                Kernel ${c}: ${chNames[c].name}
+              </span>
+              <div class="flex items-center gap-1">
+                <button onclick="copyKernelToAllChannels(${c})" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-300 font-medium" title="Copy this 3x3 kernel to all channels of this node">
+                  Copy All
+                </button>
+                <select onchange="applyKernelPreset(${c}, this.value); this.value='';" class="text-[11px] bg-slate-800 border border-slate-600 rounded px-1.5 py-0.5 font-medium text-slate-200 cursor-pointer">
+                  <option value="">Presets...</option>
+                  <option value="sobelX">Vertical Edge (Sobel X)</option>
+                  <option value="sobelY">Horizontal Edge (Sobel Y)</option>
+                  <option value="laplacian">Outline (Laplacian)</option>
+                  <option value="sharpen">Sharpen</option>
+                  <option value="identity">Identity</option>
+                  <option value="blur">Box Blur</option>
+                  <option value="zeros">Zeros (0)</option>
+                  <option value="random">Random</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-1.5 my-1">
+        `;
+
+        for (let ky = 0; ky < 3; ky++) {
+          for (let kx = 0; kx < 3; kx++) {
+            const val = k[ky][kx];
+            const bgTint = getWeightCellTint(val);
+            html += `
+              <div class="flex flex-col items-center rounded-lg border border-slate-600 p-1" style="background-color: ${bgTint};">
+                <input
+                  type="number"
+                  step="0.1"
+                  value="${Number(val.toFixed(2))}"
+                  onchange="updateKernelWeight(${c}, ${ky}, ${kx}, this.value)"
+                  oninput="updateKernelWeight(${c}, ${ky}, ${kx}, this.value)"
+                  class="w-full text-center font-mono-code text-xs font-bold bg-transparent text-white focus:outline-none"
+                />
+                <div class="flex items-center gap-1 mt-0.5">
+                  <button onclick="nudgeKernelWeight(${c}, ${ky}, ${kx}, -0.25)" class="w-5 h-4 leading-none text-[10px] font-bold bg-slate-900/80 hover:bg-slate-800 rounded border border-slate-600 text-slate-200">-</button>
+                  <button onclick="nudgeKernelWeight(${c}, ${ky}, ${kx}, 0.25)" class="w-5 h-4 leading-none text-[10px] font-bold bg-slate-900/80 hover:bg-slate-800 rounded border border-slate-600 text-slate-200">+</button>
+                </div>
+              </div>
+            `;
+          }
+        }
+
+        html += `</div></div>`;
+      }
+      container.innerHTML = html;
+    }
+
+    function renderConvNodePipeline() {
+      const l = uiState.selectedLayer;
+      const n = uiState.selectedNode;
+      const nodeRes = forwardCache.conv[l][n];
+      const chNames = getChannelNames(l);
+      const y = uiState.activeY;
+      const x = uiState.activeX;
+      const outSize = nodeRes.outSize;
+      const inSize = nodeRes.inSize;
+      const actIdx = y * outSize + x;
+      const revealLimit = uiState.progressiveReveal ? actIdx : outSize * outSize;
+
+      document.getElementById('activeCoordLabel').textContent = `(y=${y}, x=${x})`;
+
+      const container = document.getElementById('pipelineVisualizerContainer');
+
+      let html = `
+        <!-- STEP A: INPUT CHANNELS -->
+        <div class="lg:col-span-3 bg-slate-900/90 rounded-xl border border-slate-700 p-3 flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-200">A. Inputs (${inSize}&times;${inSize})</span>
+            <span class="text-[10px] font-semibold text-amber-300 bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 rounded">3&times;3 Window</span>
+          </div>
+          <div class="grid ${nodeRes.inputs.length === 3 ? 'grid-cols-3 lg:grid-cols-1' : 'grid-cols-2 lg:grid-cols-1'} gap-2">
+      `;
+
+      for (let c = 0; c < nodeRes.inputs.length; c++) {
+        const inRange = getMinMax(nodeRes.inputs[c]);
+        html += `
+          <div class="flex items-center gap-2.5 bg-slate-950/80 p-2 rounded-lg border border-slate-800">
+            <canvas id="pipeInputCanvas_${c}" width="${inSize}" height="${inSize}" class="pixelated w-16 h-16 border border-slate-600 rounded shrink-0 bg-black"></canvas>
+            <div class="min-w-0">
+              <div class="text-[11px] font-bold text-slate-200 truncate">${chNames[c].name}</div>
+              <div class="text-[10px] text-slate-400">Patch (${y},${x})</div>
+              <div class="text-[9px] font-mono-code ${inRange.max === 0 ? 'text-rose-400 font-bold' : 'text-slate-400'}">
+                Range: [${inRange.min.toFixed(2)}, ${inRange.max.toFixed(2)}]
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      html += `</div></div>`;
+
+      // STEP B: PER-KERNEL CONVOLUTION (BEFORE SUMMING)
+      let sharedKernelAbsMax = 1.0;
+      for (let c = 0; c < nodeRes.perKernelMaps.length; c++) {
+        sharedKernelAbsMax = Math.max(sharedKernelAbsMax, getAbsMax(nodeRes.perKernelMaps[c]));
+      }
+
+      html += `
+        <div class="lg:col-span-4 bg-sky-950/25 rounded-xl border border-sky-500/30 p-3 flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-sky-300">B. Per-Kernel Maps (BEFORE Sum)</span>
+            <span class="text-[10px] font-mono-code text-sky-400 font-semibold">Shared Scale ±${sharedKernelAbsMax.toFixed(2)}</span>
+          </div>
+          <div class="grid ${nodeRes.perKernelMaps.length === 3 ? 'grid-cols-3 lg:grid-cols-1' : 'grid-cols-2 lg:grid-cols-1'} gap-2">
+      `;
+
+      for (let c = 0; c < nodeRes.perKernelMaps.length; c++) {
+        const kMap = nodeRes.perKernelMaps[c];
+        const { min, max } = getMinMax(kMap);
+        const curVal = kMap[actIdx];
+        const isZeroEverywhere = Math.abs(min) < 1e-6 && Math.abs(max) < 1e-6;
+        html += `
+          <div class="flex items-center gap-2.5 bg-slate-950/80 p-2 rounded-lg border ${isZeroEverywhere ? 'border-slate-800 opacity-85' : 'border-sky-500/20'}">
+            <canvas id="pipeKernelCanvas_${c}" width="${outSize}" height="${outSize}" class="pixelated w-16 h-16 border border-slate-600 rounded cursor-crosshair shrink-0 bg-black"></canvas>
+            <div class="min-w-0 flex-1">
+              <div class="text-[11px] font-bold text-slate-200 flex items-center justify-between">
+                <span>Kernel ${c} Output</span>
+                ${isZeroEverywhere ? '<span class="text-[9px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-400">No Signal (0.00)</span>' : ''}
+              </div>
+              <div class="text-xs font-mono-code font-bold ${isZeroEverywhere ? 'text-slate-500' : 'text-sky-300'} mt-0.5">
+                Z_${c}(${y},${x}) = ${curVal.toFixed(3)}
+              </div>
+              <div class="text-[10px] font-mono-code text-slate-400">
+                [${min.toFixed(2)}, ${max.toFixed(2)}]
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      const sumRange = getMinMax(nodeRes.summedMap);
+      const actRange = getMinMax(nodeRes.activatedMap);
+      const curSumVal = nodeRes.summedMap[actIdx];
+      const curActVal = nodeRes.activatedMap[actIdx];
+      const actLabel = network.layers[l].activation.toUpperCase();
+
+      html += `</div></div>`;
+
+      // STEP C & D: AFTER SUMMING (+ BIAS) AND ACTIVATION
+      html += `
+        <div class="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="bg-amber-950/25 rounded-xl border border-amber-500/30 p-3 flex flex-col items-center text-center">
+            <span class="text-xs font-bold text-amber-300">C. Summed + Bias (AFTER Sum)</span>
+            <span class="text-[10px] font-mono-code text-amber-400/90 mb-2">Z_sum = &Sigma;Z_c + b (${network.layers[l].nodes[n].bias.toFixed(2)})</span>
+            <canvas id="pipeSummedCanvas" width="${outSize}" height="${outSize}" class="pixelated w-32 h-32 border-2 border-amber-500/60 rounded-lg cursor-crosshair shadow-md bg-black"></canvas>
+            <div class="mt-2 font-mono-code text-xs font-bold text-amber-300">
+              Z_sum(${y},${x}) = ${curSumVal.toFixed(3)}
+            </div>
+            <div class="text-[10px] font-mono-code text-slate-400">
+              [${sumRange.min.toFixed(2)}, ${sumRange.max.toFixed(2)}]
+            </div>
+          </div>
+
+          <div class="bg-emerald-950/25 rounded-xl border border-emerald-500/30 p-3 flex flex-col items-center text-center">
+            <span class="text-xs font-bold text-emerald-300">D. Node Output (${actLabel})</span>
+            <span class="text-[10px] font-mono-code text-emerald-400/90 mb-2">A = ${actLabel}(Z_sum)</span>
+            <canvas id="pipeActivatedCanvas" width="${outSize}" height="${outSize}" class="pixelated w-32 h-32 border-2 border-emerald-500/60 rounded-lg cursor-crosshair shadow-md bg-black"></canvas>
+            <div class="mt-2 font-mono-code text-xs font-bold text-emerald-300">
+              A(${y},${x}) = ${curActVal.toFixed(4)}
+            </div>
+            <div class="text-[10px] font-mono-code text-slate-400">
+              [${actRange.min.toFixed(2)}, ${actRange.max.toFixed(2)}]
+            </div>
+          </div>
+        </div>
+      `;
+
+      container.innerHTML = html;
+
+      let sharedInputAbsMax = 1.0;
+      if (l > 0) {
+        for (let c = 0; c < nodeRes.inputs.length; c++) {
+          sharedInputAbsMax = Math.max(sharedInputAbsMax, getAbsMax(nodeRes.inputs[c]));
+        }
+      }
+      for (let c = 0; c < nodeRes.inputs.length; c++) {
+        renderFeatureMapToCanvas(document.getElementById(`pipeInputCanvas_${c}`), nodeRes.inputs[c], inSize, {
+          highlightWindow3x3: { oy: y, ox: x, padding: network.padding },
+          rgbChannel: l === 0 ? c : -1,
+          fixedAbsMax: l === 0 ? 1.0 : sharedInputAbsMax
+        });
+      }
+
+      for (let c = 0; c < nodeRes.perKernelMaps.length; c++) {
+        const kEl = document.getElementById(`pipeKernelCanvas_${c}`);
+        renderFeatureMapToCanvas(kEl, nodeRes.perKernelMaps[c], outSize, {
+          highlightCoord: { y, x },
+          revealLimit,
+          rgbChannel: l === 0 ? c : -1,
+          fixedAbsMax: sharedKernelAbsMax
+        });
+        attachConvMapInteraction(kEl, outSize);
+      }
+
+      const sumEl = document.getElementById('pipeSummedCanvas');
+      renderFeatureMapToCanvas(sumEl, nodeRes.summedMap, outSize, { highlightCoord: { y, x }, revealLimit });
+      attachConvMapInteraction(sumEl, outSize);
+
+      const actEl = document.getElementById('pipeActivatedCanvas');
+      renderFeatureMapToCanvas(actEl, nodeRes.activatedMap, outSize, { highlightCoord: { y, x }, revealLimit });
+      attachConvMapInteraction(actEl, outSize);
+    }
+
+    function renderConvMathBreakdown() {
+      const l = uiState.selectedLayer;
+      const n = uiState.selectedNode;
+      const nodeCfg = network.layers[l].nodes[n];
+      const nodeRes = forwardCache.conv[l][n];
+      const chNames = getChannelNames(l);
+      const y = uiState.activeY;
+      const x = uiState.activeX;
+      const pad = network.padding;
+      const inSize = nodeRes.inSize;
+      const outSize = nodeRes.outSize;
+      const idx = y * outSize + x;
+
+      const container = document.getElementById('mathBreakdownContainer');
+      let html = `<div class="grid grid-cols-1 lg:grid-cols-${nodeCfg.kernels.length + 1} gap-3">`;
+
+      for (let c = 0; c < nodeCfg.kernels.length; c++) {
+        const k = nodeCfg.kernels[c];
+        const inMap = nodeRes.inputs[c];
+        let partialSum = 0;
+        let rowsHtml = '';
+
+        for (let ky = 0; ky < 3; ky++) {
+          rowsHtml += '<tr>';
+          for (let kx = 0; kx < 3; kx++) {
+            const iy = y + ky - pad;
+            const ix = x + kx - pad;
+            const isPad = iy < 0 || iy >= inSize || ix < 0 || ix >= inSize;
+            const inVal = isPad ? 0 : inMap[iy * inSize + ix];
+            const wVal = k[ky][kx];
+            const prod = inVal * wVal;
+            partialSum += prod;
+
+            rowsHtml += `
+              <td class="border border-slate-700 p-1 text-center font-mono-code text-[10px] ${isPad ? 'bg-slate-900 text-slate-500' : 'bg-slate-950 text-slate-200'}">
+                <div>${inVal.toFixed(2)}&times;<span class="font-bold text-sky-400">${wVal.toFixed(2)}</span></div>
+                <div class="text-[9px] font-semibold ${prod > 0 ? 'text-rose-400' : prod < 0 ? 'text-sky-400' : 'text-slate-500'}">
+                  =${prod.toFixed(2)}
+                </div>
+              </td>
+            `;
+          }
+          rowsHtml += '</tr>';
+        }
+
+        html += `
+          <div class="bg-slate-900 rounded-xl border border-slate-700 p-2.5">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-bold text-slate-200">${chNames[c].name}</span>
+              <span class="text-[11px] font-mono-code font-bold text-sky-400">Z_${c} = ${partialSum.toFixed(3)}</span>
+            </div>
+            <table class="w-full border-collapse"><tbody>${rowsHtml}</tbody></table>
+          </div>
+        `;
+      }
+
+      const zTerms = nodeRes.perKernelMaps.map(m => m[idx].toFixed(3)).join(' + ');
+      const biasVal = nodeCfg.bias;
+      const sumVal = nodeRes.summedMap[idx];
+      const actVal = nodeRes.activatedMap[idx];
+      const actType = network.layers[l].activation;
+
+      html += `
+        <div class="bg-slate-950 border border-sky-500/30 rounded-xl p-3 flex flex-col justify-between font-mono-code text-xs">
+          <div class="text-[11px] font-bold text-sky-400 uppercase mb-1">Node Aggregation at (${y}, ${x})</div>
+          <div class="space-y-1.5">
+            <div class="text-amber-300">Z_sum = (${zTerms}) + (${biasVal.toFixed(2)}) = <strong>${sumVal.toFixed(4)}</strong></div>
+            <div class="text-emerald-300">Output = ${actType}(${sumVal.toFixed(4)}) = <strong>${actVal.toFixed(4)}</strong></div>
+          </div>
+        </div>
+      `;
+      html += `</div>`;
+      container.innerHTML = html;
+    }
+
+    // =========================================================================
+    // 7. SECTION 2 RENDERERS (FLATTEN -> MLP L1 -> MLP L2 -> 3-CLASS OUTPUT)
+    // =========================================================================
+    function renderMlpPipelineSection() {
+      const anim = uiState.mlpAnim;
+      const stage = anim.activeStage;
+      const prog = Math.max(0, Math.min(1, anim.progress));
+
+      for (let s = 0; s < 4; s++) {
+        const card = document.getElementById(`stageCard${s}`);
+        const statusEl = document.getElementById(`stageStatus${s}`);
+        if (stage === s) {
+          card.classList.add('stage-active-glow');
+          statusEl.textContent = `Running ${Math.round(prog * 100)}%`;
+          statusEl.className = 'font-mono-code text-[11px] text-amber-400 font-bold';
+        } else {
+          card.classList.remove('stage-active-glow');
+          if (stage === -1 || s < stage) {
+            statusEl.textContent = 'Done';
+            statusEl.className = 'font-mono-code text-[11px] text-emerald-400';
+          } else {
+            statusEl.textContent = 'Waiting';
+            statusEl.className = 'font-mono-code text-[11px] text-slate-500';
+          }
+        }
+      }
+
+      renderStage1Flatten();
+      renderStage2MlpLayer1();
+      renderStage3MlpLayer2();
+      renderStage4OutputLayer();
+    }
+
+    function renderStage1Flatten() {
+      const flat = forwardCache.flatten;
+      const mapSize = flat.mapSize;
+      const area = mapSize * mapSize;
+      const anim = uiState.mlpAnim;
+
+      document.getElementById('flattenDimBadge').textContent = `2×${mapSize}×${mapSize} = ${flat.len}`;
+      document.getElementById('flatRange0').textContent = `idx: 0..${area - 1}`;
+      document.getElementById('flatRange1').textContent = `idx: ${area}..${flat.len - 1}`;
+      document.getElementById('flattenMidLabel').textContent = `[${area}] Node 1`;
+      document.getElementById('flattenEndLabel').textContent = `[${flat.len - 1}]`;
+
+      let scanIdx = flat.len - 1;
+      let revealFraction = 1.0;
+      if (anim.activeStage === 0) {
+        revealFraction = Math.max(0, Math.min(1, anim.progress));
+        scanIdx = Math.floor(revealFraction * flat.len);
+      } else if (anim.hoverFlatIdx >= 0 && anim.hoverFlatIdx < flat.len) {
+        scanIdx = anim.hoverFlatIdx;
+      }
+      scanIdx = Math.max(0, Math.min(flat.len - 1, scanIdx));
+
+      document.getElementById('flattenProgressText').textContent = `${Math.round(revealFraction * 100)}%`;
+
+      const srcCh = scanIdx < area ? 0 : 1;
+      const localIdx = scanIdx % area;
+      const cursorY = Math.floor(localIdx / mapSize);
+      const cursorX = localIdx % mapSize;
+
+      // Render Conv L3 Node 0 and Node 1 source canvases with flatten cursor
+      for (let c = 0; c < 2; c++) {
+        const cEl = document.getElementById(`flatSourceCanvas${c}`);
+        const mapData = forwardCache.conv[2][c].activatedMap;
+        let limit = area;
+        if (anim.activeStage === 0) {
+          if (c < srcCh) limit = area;
+          else if (c === srcCh) limit = localIdx;
+          else limit = -1;
+        }
+        renderFeatureMapToCanvas(cEl, mapData, mapSize, {
+          revealLimit: limit,
+          highlightCoord: c === srcCh ? { y: cursorY, x: cursorX } : null
+        });
+      }
+
+      // Render 1D Flattened Strip
+      const stripCanvas = document.getElementById('flattenStripCanvas');
+      const sW = stripCanvas.width;
+      const sH = stripCanvas.height;
+      const sCtx = stripCanvas.getContext('2d');
+      sCtx.fillStyle = '#020617';
+      sCtx.fillRect(0, 0, sW, sH);
+
+      const { min, max } = getMinMax(flat.vector);
+      const absMax = Math.max(Math.abs(min), Math.abs(max), 1e-5);
+      const maxDrawIdx = anim.activeStage === 0 ? scanIdx : flat.len - 1;
+
+      for (let pxX = 0; pxX < sW; pxX++) {
+        const fIdx = Math.min(flat.len - 1, Math.floor((pxX / sW) * flat.len));
+        if (fIdx > maxDrawIdx) break;
+        const val = flat.vector[fIdx];
+        const [r, g, b] = valueToRGB(val, absMax, min, max, network.colormap);
+        sCtx.fillStyle = `rgb(${r},${g},${b})`;
+        sCtx.fillRect(pxX, 2, 1, sH - 4);
+      }
+
+      // Divider between Node 0 and Node 1 in 1D strip
+      const midX = Math.floor(sW / 2);
+      sCtx.fillStyle = '#64748b';
+      sCtx.fillRect(midX, 0, 1, sH);
+
+      // Draw active cursor marker on 1D strip
+      const cursorPxX = Math.min(sW - 2, Math.floor((scanIdx / flat.len) * sW));
+      sCtx.fillStyle = '#facc15';
+      sCtx.fillRect(cursorPxX, 0, 2, sH);
+
+      const rawVal = flat.vector[scanIdx];
+      const val = Number.isFinite(rawVal) ? rawVal : 0;
+      document.getElementById('flattenCursorReadout').innerHTML =
+        `Conv L3 <span class="text-sky-400 font-bold">Node ${srcCh}</span> (y=${cursorY}, x=${cursorX}) &rarr; ` +
+        `Flat <span class="text-amber-300 font-bold">[${scanIdx}]</span> = <span class="text-emerald-300 font-bold">${val.toFixed(4)}</span>`;
+    }
+
+    function renderStage2MlpLayer1() {
+      const container = document.getElementById('mlpLayer1CardsContainer');
+      const mapSize = forwardCache.flatten.mapSize;
+      const area = mapSize * mapSize;
+      const mlp = forwardCache.mlp;
+      const anim = uiState.mlpAnim;
+      const actName = network.mlp.l1Activation.toUpperCase();
+
+      const clampedProg = Math.max(0, Math.min(1, anim.progress));
+      const scaleFactor = anim.activeStage === 1 ? clampedProg : (anim.activeStage > 1 || anim.activeStage === -1 ? 1 : 0);
+
+      const nodeDescriptions = [
+        'Node 0 (Crossness Filter)',
+        'Node 1 (Corner vs Arc Filter)'
+      ];
+
+      let html = '';
+      for (let j = 0; j < 2; j++) {
+        const zVal = mlp.l1Z[j] * scaleFactor;
+        const aVal = mlp.l1A[j] * scaleFactor;
+        const bVal = network.mlp.l1Bias[j];
+
+        html += `
+          <div class="bg-slate-900/95 rounded-xl border border-slate-700 p-2.5">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-bold text-amber-300">${nodeDescriptions[j]}</span>
+              <span class="font-mono-code text-xs font-extrabold px-2 py-0.5 rounded ${aVal >= 0 ? 'bg-rose-500/20 text-rose-300' : 'bg-sky-500/20 text-sky-300'}">
+                h^{(1)}_${j} = ${aVal.toFixed(3)}
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <div class="flex flex-col items-center">
+                  <canvas id="mlpL1WeightCanvas_${j}_0" width="${mapSize}" height="${mapSize}" class="pixelated w-11 h-11 rounded border border-slate-600 bg-black" title="Reshaped 2D Weights for Conv L3 Node 0"></canvas>
+                  <span class="text-[9px] text-slate-400 mt-0.5">W[:,0]</span>
+                </div>
+                <div class="flex flex-col items-center">
+                  <canvas id="mlpL1WeightCanvas_${j}_1" width="${mapSize}" height="${mapSize}" class="pixelated w-11 h-11 rounded border border-slate-600 bg-black" title="Reshaped 2D Weights for Conv L3 Node 1"></canvas>
+                  <span class="text-[9px] text-slate-400 mt-0.5">W[:,1]</span>
+                </div>
+              </div>
+              <div class="text-right font-mono-code text-[10px] text-slate-300 space-y-0.5">
+                <div>&Sigma;(W&middot;x) + b = <span class="text-amber-200 font-bold">${zVal.toFixed(3)}</span></div>
+                <div class="text-slate-400">bias b_${j} = ${bVal.toFixed(2)}</div>
+                <div class="text-emerald-300">${actName}(z) = <strong>${aVal.toFixed(3)}</strong></div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      container.innerHTML = html;
+
+      for (let j = 0; j < 2; j++) {
+        const fullW = network.mlp.l1Weights[j];
+        for (let c = 0; c < 2; c++) {
+          const slice = fullW.subarray(c * area, (c + 1) * area);
+          renderFeatureMapToCanvas(document.getElementById(`mlpL1WeightCanvas_${j}_${c}`), slice, mapSize, {
+            forceColormap: 'coolwarm'
+          });
+        }
+      }
+    }
+
+    function renderStage3MlpLayer2() {
+      const mlp = forwardCache.mlp;
+      const anim = uiState.mlpAnim;
+      const clampedProg = Math.max(0, Math.min(1, anim.progress));
+      const scaleFactor = anim.activeStage === 2 ? clampedProg : (anim.activeStage > 2 || anim.activeStage === -1 ? 1 : 0);
+
+      const h1 = mlp.l1A;
+      const h2 = [mlp.l2A[0] * scaleFactor, mlp.l2A[1] * scaleFactor];
+      const W2 = network.mlp.l2Weights;
+
+      // Render SVG graph connecting MLP L1 (2) -> MLP L2 (2)
+      const svg = document.getElementById('mlpL2GraphSvg');
+      const l1Coords = [{ x: 55, y: 45 }, { x: 55, y: 130 }];
+      const l2Coords = [{ x: 245, y: 45 }, { x: 245, y: 130 }];
+
+      let svgHtml = '';
+
+      // Draw weighted edges
+      for (let j = 0; j < 2; j++) {
+        for (let i = 0; i < 2; i++) {
+          const w = W2[j][i];
+          const p1 = l1Coords[i];
+          const p2 = l2Coords[j];
+          const strokeColor = w >= 0 ? '#f43f5e' : '#38bdf8';
+          const strokeWidth = Math.min(4.5, 1.2 + Math.abs(w) * 0.9);
+          const flowClass = (anim.activeStage === 2 || anim.isPlaying) ? 'animate-flow-line' : '';
+
+          // Label position offset to avoid overlap on crossing diagonals
+          const t = i === j ? 0.35 : 0.65;
+          const lx = p1.x + (p2.x - p1.x) * t;
+          const ly = p1.y + (p2.y - p1.y) * t + (i === j ? -6 : 11);
+
+          svgHtml += `
+            <line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}"
+                  stroke="${strokeColor}" stroke-width="${strokeWidth}" stroke-opacity="0.75" class="${flowClass}" />
+            <rect x="${lx - 16}" y="${ly - 8}" width="32" height="12" rx="3" fill="#0f172a" stroke="#334155" stroke-width="0.7" />
+            <text x="${lx}" y="${ly}" text-anchor="middle" fill="${w >= 0 ? '#fda4af' : '#7dd3fc'}" font-size="8.5" font-family="JetBrains Mono" font-weight="700">
+              ${w.toFixed(1)}
+            </text>
+          `;
+        }
+      }
+
+      // Draw MLP L1 input nodes
+      for (let i = 0; i < 2; i++) {
+        const c = l1Coords[i];
+        svgHtml += `
+          <circle cx="${c.x}" cy="${c.y}" r="22" fill="#1e293b" stroke="#f59e0b" stroke-width="2" />
+          <text x="${c.x}" y="${c.y - 4}" text-anchor="middle" fill="#fcd34d" font-size="8" font-weight="700">L1 N${i}</text>
+          <text x="${c.x}" y="${c.y + 8}" text-anchor="middle" fill="#ffffff" font-size="9" font-family="JetBrains Mono" font-weight="700">${h1[i].toFixed(2)}</text>
+        `;
+      }
+
+      // Draw MLP L2 output nodes
+      for (let j = 0; j < 2; j++) {
+        const c = l2Coords[j];
+        svgHtml += `
+          <circle cx="${c.x}" cy="${c.y}" r="22" fill="#1e293b" stroke="#a855f7" stroke-width="2.5" />
+          <text x="${c.x}" y="${c.y - 4}" text-anchor="middle" fill="#d8b4fe" font-size="8" font-weight="700">L2 N${j}</text>
+          <text x="${c.x}" y="${c.y + 8}" text-anchor="middle" fill="#ffffff" font-size="9" font-family="JetBrains Mono" font-weight="700">${h2[j].toFixed(2)}</text>
+        `;
+      }
+
+      svg.innerHTML = svgHtml;
+
+      // Render Editable Weight & Bias Controls for MLP L2
+      const editors = document.getElementById('mlpL2EditorsContainer');
+      let edHtml = '';
+      for (let j = 0; j < 2; j++) {
+        edHtml += `
+          <div class="bg-slate-900/90 border border-slate-700 rounded-lg p-2 flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono-code">
+            <span class="font-bold text-purple-300">L2 N${j}:</span>
+            <label class="flex items-center gap-1 text-slate-300">
+              w0:<input type="number" step="0.2" value="${W2[j][0]}" onchange="updateMlpL2Weight(${j}, 0, this.value)" class="w-12 bg-slate-800 border border-slate-600 rounded px-1 py-0.5 text-center text-white font-bold" />
+            </label>
+            <label class="flex items-center gap-1 text-slate-300">
+              w1:<input type="number" step="0.2" value="${W2[j][1]}" onchange="updateMlpL2Weight(${j}, 1, this.value)" class="w-12 bg-slate-800 border border-slate-600 rounded px-1 py-0.5 text-center text-white font-bold" />
+            </label>
+            <label class="flex items-center gap-1 text-slate-300">
+              b:<input type="number" step="0.1" value="${network.mlp.l2Bias[j]}" onchange="updateMlpL2Bias(${j}, this.value)" class="w-11 bg-slate-800 border border-slate-600 rounded px-1 py-0.5 text-center text-amber-300 font-bold" />
+            </label>
+          </div>
+        `;
+      }
+      editors.innerHTML = edHtml;
+    }
+
+    function renderStage4OutputLayer() {
+      const mlp = forwardCache.mlp;
+      const anim = uiState.mlpAnim;
+      const clampedProg = Math.max(0, Math.min(1, anim.progress));
+      const scaleFactor = anim.activeStage === 3 ? clampedProg : (anim.activeStage === -1 ? 1 : 0);
+
+      const dispProbs = mlp.outProb.map(p => (1 / 3) * (1 - scaleFactor) + p * scaleFactor);
+      let dispPred = 0;
+      if (dispProbs[1] > dispProbs[dispPred]) dispPred = 1;
+      if (dispProbs[2] > dispProbs[dispPred]) dispPred = 2;
+
+      const winMeta = CLASS_META[dispPred];
+      const winPct = (dispProbs[dispPred] * 100).toFixed(1);
+      const actLabel = network.mlp.outActivation.toUpperCase();
+
+      // Winning Prediction Banner
+      const banner = document.getElementById('predictionResultBanner');
+      banner.innerHTML = `
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-[10px] uppercase tracking-wider font-bold text-emerald-400">Predicted Class (${actLabel})</div>
+            <div class="text-lg font-extrabold text-white flex items-center gap-2 mt-0.5">
+              <span>${winMeta.name}</span>
+              <span class="text-xs font-semibold text-slate-300">(${winMeta.thai})</span>
+            </div>
+            <div class="text-xs font-mono-code text-emerald-300 mt-0.5">
+              Confidence: <strong>${winPct}%</strong> &bull; Logit z_${dispPred} = ${(mlp.outZ[dispPred] * scaleFactor).toFixed(2)}
+            </div>
+          </div>
+          <div class="w-12 h-12 rounded-xl bg-slate-950/90 border border-emerald-500/40 flex items-center justify-center text-2xl text-emerald-300 shadow-inner">
+            ${winMeta.icon}
+          </div>
+        </div>
+      `;
+
+      // 3 Class Probability Bars & Inline Weight Editors
+      const classesContainer = document.getElementById('outputClassesContainer');
+      let clsHtml = '';
+      for (let k = 0; k < 3; k++) {
+        const meta = CLASS_META[k];
+        const probPct = Math.max(0, Math.min(100, dispProbs[k] * 100));
+        const isWinner = k === dispPred;
+        const w = network.mlp.outWeights[k];
+        const b = network.mlp.outBias[k];
+
+        clsHtml += `
+          <div class="bg-slate-900/95 rounded-xl border ${isWinner ? 'border-emerald-500/60 ring-1 ring-emerald-500/30' : 'border-slate-700'} p-2.5">
+            <div class="flex items-center justify-between text-xs mb-1">
+              <span class="font-bold text-white flex items-center gap-1.5">
+                <span style="color:${meta.colorHex}">${meta.icon}</span>
+                <span>${meta.name}</span>
+              </span>
+              <span class="font-mono-code font-bold ${isWinner ? 'text-emerald-300' : 'text-slate-300'}">
+                ${probPct.toFixed(1)}% <span class="text-[10px] text-slate-400">(z=${(mlp.outZ[k] * scaleFactor).toFixed(2)})</span>
+              </span>
+            </div>
+
+            <!-- Probability Bar -->
+            <div class="w-full h-2 bg-slate-950 rounded-full overflow-hidden border border-slate-800 mb-2">
+              <div class="h-full ${meta.barBg} transition-all duration-150" style="width: ${probPct}%;"></div>
+            </div>
+
+            <!-- Inline Weight & Bias Controls -->
+            <div class="flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono-code text-slate-400">
+              <label class="flex items-center gap-1">
+                w0:<input type="number" step="0.2" value="${w[0]}" onchange="updateMlpOutWeight(${k}, 0, this.value)" class="w-11 bg-slate-800 border border-slate-600 rounded px-1 py-0.5 text-center text-white font-bold" />
+              </label>
+              <label class="flex items-center gap-1">
+                w1:<input type="number" step="0.2" value="${w[1]}" onchange="updateMlpOutWeight(${k}, 1, this.value)" class="w-11 bg-slate-800 border border-slate-600 rounded px-1 py-0.5 text-center text-white font-bold" />
+              </label>
+              <label class="flex items-center gap-1">
+                b:<input type="number" step="0.1" value="${b}" onchange="updateMlpOutBias(${k}, this.value)" class="w-10 bg-slate-800 border border-slate-600 rounded px-1 py-0.5 text-center text-amber-300 font-bold" />
+              </label>
+            </div>
+          </div>
+        `;
+      }
+      classesContainer.innerHTML = clsHtml;
+
+      // Update live equation readout for winning class
+      const winW = network.mlp.outWeights[dispPred];
+      const winB = network.mlp.outBias[dispPred];
+      document.getElementById('outputEquationBox').innerHTML =
+        `z_${dispPred} (${winMeta.name}) = (${winW[0].toFixed(1)})(${mlp.l2A[0].toFixed(2)}) + (${winW[1].toFixed(1)})(${mlp.l2A[1].toFixed(2)}) + (${winB.toFixed(2)}) = <strong class="text-emerald-300">${mlp.outZ[dispPred].toFixed(3)}</strong>`;
+    }
+
+    // =========================================================================
+    // 8. INTERACTIVE EVENT HANDLERS & ANIMATION CONTROLLERS
+    // =========================================================================
+    function recomputeAndRenderAll() {
+      runFullForwardPass();
+      renderInputCanvases();
+      renderNetworkOverview();
+      renderKernelEditors();
+      renderConvNodePipeline();
+      renderConvMathBreakdown();
+      renderMlpPipelineSection();
+    }
+
+    function setPadding(pad) {
+      network.padding = pad;
+      document.getElementById('btnPad1').className = pad === 1
+        ? 'px-2.5 py-1 rounded-md font-semibold bg-sky-600 text-white shadow-sm transition'
+        : 'px-2.5 py-1 rounded-md font-medium text-slate-300 hover:text-white transition';
+      document.getElementById('btnPad0').className = pad === 0
+        ? 'px-2.5 py-1 rounded-md font-semibold bg-sky-600 text-white shadow-sm transition'
+        : 'px-2.5 py-1 rounded-md font-medium text-slate-300 hover:text-white transition';
+
+      // Clamp active coordinates if map shrunk
+      const maxCoord = (pad === 1 ? 28 : 22) - 1;
+      uiState.activeY = Math.min(uiState.activeY, maxCoord);
+      uiState.activeX = Math.min(uiState.activeX, maxCoord);
+
+      recomputeAndRenderAll();
+    }
+
+    function setAllConvActivations(act) {
+      network.layers.forEach(l => l.activation = act);
+      recomputeAndRenderAll();
+    }
+
+    function setSelectedLayerActivation(act) {
+      network.layers[uiState.selectedLayer].activation = act;
+      recomputeAndRenderAll();
+    }
+
+    function setColormap(cm) {
+      network.colormap = cm;
+      document.getElementById('btnColorCoolWarm').className = cm === 'coolwarm'
+        ? 'px-2.5 py-1 rounded-md font-semibold bg-sky-600 text-white shadow-sm transition'
+        : 'px-2.5 py-1 rounded-md font-medium text-slate-300 hover:text-white transition';
+      document.getElementById('btnColorGray').className = cm === 'grayscale'
+        ? 'px-2.5 py-1 rounded-md font-semibold bg-sky-600 text-white shadow-sm transition'
+        : 'px-2.5 py-1 rounded-md font-medium text-slate-300 hover:text-white transition';
+      recomputeAndRenderAll();
+    }
+
+    function selectNode(layerIdx, nodeIdx) {
+      uiState.selectedLayer = layerIdx;
+      uiState.selectedNode = nodeIdx;
+      const outSize = forwardCache.conv[layerIdx][nodeIdx].outSize;
+      uiState.activeY = Math.min(uiState.activeY, outSize - 1);
+      uiState.activeX = Math.min(uiState.activeX, outSize - 1);
+      renderNetworkOverview();
+      renderKernelEditors();
+      renderConvNodePipeline();
+      renderConvMathBreakdown();
+    }
+
+    function updateKernelWeight(c, ky, kx, rawVal) {
+      const val = parseFloat(rawVal);
+      if (Number.isNaN(val)) return;
+      network.layers[uiState.selectedLayer].nodes[uiState.selectedNode].kernels[c][ky][kx] = val;
+      runFullForwardPass();
+      renderNetworkOverview();
+      renderConvNodePipeline();
+      renderConvMathBreakdown();
+      renderMlpPipelineSection();
+    }
+
+    function nudgeKernelWeight(c, ky, kx, delta) {
+      const k = network.layers[uiState.selectedLayer].nodes[uiState.selectedNode].kernels[c];
+      k[ky][kx] = Math.round((k[ky][kx] + delta) * 100) / 100;
+      recomputeAndRenderAll();
+    }
+
+    function applyKernelPreset(c, presetName) {
+      if (!presetName) return;
+      const node = network.layers[uiState.selectedLayer].nodes[uiState.selectedNode];
+      if (presetName === 'random') {
+        node.kernels[c] = Array.from({ length: 3 }, () =>
+          Array.from({ length: 3 }, () => Math.round((Math.random() * 2 - 1) * 10) / 10)
+        );
+      } else if (KERNEL_PRESETS[presetName]) {
+        node.kernels[c] = KERNEL_PRESETS[presetName].map(row => [...row]);
+      }
+      recomputeAndRenderAll();
+    }
+
+    function copyKernelToAllChannels(srcChannel) {
+      const node = network.layers[uiState.selectedLayer].nodes[uiState.selectedNode];
+      const template = node.kernels[srcChannel].map(row => [...row]);
+      for (let c = 0; c < node.kernels.length; c++) {
+        node.kernels[c] = template.map(row => [...row]);
+      }
+      recomputeAndRenderAll();
+    }
+
+    function updateBias(rawVal) {
+      const val = parseFloat(rawVal);
+      if (Number.isNaN(val)) return;
+      network.layers[uiState.selectedLayer].nodes[uiState.selectedNode].bias = val;
+      runFullForwardPass();
+      renderNetworkOverview();
+      renderConvNodePipeline();
+      renderConvMathBreakdown();
+      renderMlpPipelineSection();
+    }
+
+    function nudgeBias(delta) {
+      const node = network.layers[uiState.selectedLayer].nodes[uiState.selectedNode];
+      node.bias = Math.round((node.bias + delta) * 100) / 100;
+      recomputeAndRenderAll();
+    }
+
+    // Section 1 Conv Sliding Window Playback
+    function toggleConvPlay() {
+      if (uiState.isConvPlaying) {
+        stopConvPlay();
+      } else {
+        uiState.isConvPlaying = true;
+        document.getElementById('playIcon').innerHTML = '&#10074;&#10074;';
+        document.getElementById('playText').textContent = 'Pause';
+        scheduleNextConvStep();
+      }
+    }
+
+    function stopConvPlay() {
+      uiState.isConvPlaying = false;
+      clearTimeout(uiState.convTimer);
+      document.getElementById('playIcon').innerHTML = '&#9654;';
+      document.getElementById('playText').textContent = 'Scan 3×3';
+    }
+
+    function scheduleNextConvStep() {
+      if (!uiState.isConvPlaying) return;
+      const delay = parseInt(document.getElementById('scanSpeed').value, 10) || 60;
+      uiState.convTimer = setTimeout(() => {
+        stepConvPixel(1);
+        scheduleNextConvStep();
+      }, delay);
+    }
+
+    function stepConvPixel(delta) {
+      const outSize = forwardCache.conv[uiState.selectedLayer][uiState.selectedNode].outSize;
+      const total = outSize * outSize;
+      let idx = uiState.activeY * outSize + uiState.activeX + delta;
+      if (idx < 0) idx = total - 1;
+      if (idx >= total) idx = 0;
+      uiState.activeY = Math.floor(idx / outSize);
+      uiState.activeX = idx % outSize;
+      renderConvNodePipeline();
+      renderConvMathBreakdown();
+    }
+
+    function toggleProgressiveReveal(checked) {
+      uiState.progressiveReveal = checked;
+      renderConvNodePipeline();
+    }
+
+    function attachConvMapInteraction(canvas, size) {
+      if (!canvas) return;
+      const handleSelect = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        const gx = Math.floor(((clientX - rect.left) / rect.width) * size);
+        const gy = Math.floor(((clientY - rect.top) / rect.height) * size);
+        if (gx >= 0 && gx < size && gy >= 0 && gy < size) {
+          uiState.activeX = gx;
+          uiState.activeY = gy;
+          renderConvNodePipeline();
+          renderConvMathBreakdown();
+        }
+      };
+      canvas.addEventListener('click', handleSelect);
+      canvas.addEventListener('mousemove', (e) => {
+        if (e.buttons === 1) handleSelect(e);
+      });
+    }
+
+    // Section 2 MLP Controls & Animation Loop
+    function setMlpActivation(layerIdx, act) {
+      if (layerIdx === 0) network.mlp.l1Activation = act;
+      else network.mlp.l2Activation = act;
+      recomputeAndRenderAll();
+    }
+
+    function setOutputActivation(act) {
+      network.mlp.outActivation = act;
+      recomputeAndRenderAll();
+    }
+
+    function updateMlpL2Weight(j, i, rawVal) {
+      const val = parseFloat(rawVal);
+      if (Number.isNaN(val)) return;
+      network.mlp.l2Weights[j][i] = val;
+      recomputeAndRenderAll();
+    }
+
+    function updateMlpL2Bias(j, rawVal) {
+      const val = parseFloat(rawVal);
+      if (Number.isNaN(val)) return;
+      network.mlp.l2Bias[j] = val;
+      recomputeAndRenderAll();
+    }
+
+    function updateMlpOutWeight(k, j, rawVal) {
+      const val = parseFloat(rawVal);
+      if (Number.isNaN(val)) return;
+      network.mlp.outWeights[k][j] = val;
+      recomputeAndRenderAll();
+    }
+
+    function updateMlpOutBias(k, rawVal) {
+      const val = parseFloat(rawVal);
+      if (Number.isNaN(val)) return;
+      network.mlp.outBias[k] = val;
+      recomputeAndRenderAll();
+    }
+
+    function toggleMlpAnimation() {
+      const anim = uiState.mlpAnim;
+      if (anim.isPlaying) {
+        stopMlpAnimation();
+      } else {
+        if (anim.activeStage === -1) {
+          anim.activeStage = 0;
+          anim.progress = 0;
+        }
+        anim.isPlaying = true;
+        anim.lastTs = performance.now();
+        document.getElementById('mlpPlayIcon').innerHTML = '&#10074;&#10074;';
+        document.getElementById('mlpPlayText').textContent = 'Pause Animation';
+        anim.rafId = requestAnimationFrame(mlpAnimationTick);
+      }
+    }
+
+    function stopMlpAnimation() {
+      const anim = uiState.mlpAnim;
+      anim.isPlaying = false;
+      if (anim.rafId) cancelAnimationFrame(anim.rafId);
+      document.getElementById('mlpPlayIcon').innerHTML = '&#9654;';
+      document.getElementById('mlpPlayText').textContent = 'Play Full Pipeline Animation';
+      renderMlpPipelineSection();
+    }
+
+    function resetMlpAnimation() {
+      stopMlpAnimation();
+      uiState.mlpAnim.activeStage = -1;
+      uiState.mlpAnim.progress = 1.0;
+      uiState.mlpAnim.hoverFlatIdx = -1;
+      renderMlpPipelineSection();
+    }
+
+    function stepMlpStage() {
+      stopMlpAnimation();
+      const anim = uiState.mlpAnim;
+      if (anim.activeStage === -1 || anim.activeStage >= 3) {
+        anim.activeStage = 0;
+      } else {
+        anim.activeStage += 1;
+      }
+      anim.progress = 1.0;
+      renderMlpPipelineSection();
+    }
+
+    function mlpAnimationTick(now) {
+      const anim = uiState.mlpAnim;
+      if (!anim.isPlaying) return;
+
+      const dt = Math.max(0, Math.min(0.1, (now - anim.lastTs) / 1000));
+      anim.lastTs = now;
+      const speedMult = parseFloat(document.getElementById('mlpAnimSpeed').value) || 1.0;
+      const stageDurations = [1.8, 1.1, 1.1, 1.2];
+      const dur = stageDurations[anim.activeStage] || 1.2;
+
+      anim.progress += (dt * speedMult) / dur;
+
+      if (anim.progress >= 1.0) {
+        if (anim.activeStage < 3) {
+          anim.activeStage += 1;
+          anim.progress = 0.0;
+        } else {
+          anim.activeStage = -1;
+          anim.progress = 1.0;
+          stopMlpAnimation();
+          return;
+        }
+      }
+
+      renderMlpPipelineSection();
+      anim.rafId = requestAnimationFrame(mlpAnimationTick);
+    }
+
+    // Input Canvas Interactive Painting & Flatten Strip Hover
+    function setupInteractiveCanvases() {
+      const compCanvas = document.getElementById('inputCompositeCanvas');
+      const hoverBadge = document.getElementById('inputHoverBadge');
+
+      const paintAtEvent = (e, shouldPaint) => {
+        const rect = compCanvas.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        const gx = Math.floor(((clientX - rect.left) / rect.width) * IMG_SIZE);
+        const gy = Math.floor(((clientY - rect.top) / rect.height) * IMG_SIZE);
+        if (gx < 0 || gx >= IMG_SIZE || gy < 0 || gy >= IMG_SIZE) return;
+
+        const idx = gy * IMG_SIZE + gx;
+        if (shouldPaint) {
+          const [r, g, b] = uiState.brushColor;
+          inputChannels[0][idx] = r / 255.0;
+          inputChannels[1][idx] = g / 255.0;
+          inputChannels[2][idx] = b / 255.0;
+          recomputeAndRenderAll();
+        }
+        hoverBadge.textContent = `(${gy}, ${gx}) RGB: [${inputChannels[0][idx].toFixed(2)}, ${inputChannels[1][idx].toFixed(2)}, ${inputChannels[2][idx].toFixed(2)}]`;
+      };
+
+      compCanvas.addEventListener('mousedown', (e) => {
+        uiState.isDrawing = true;
+        paintAtEvent(e, true);
+      });
+      compCanvas.addEventListener('mousemove', (e) => {
+        paintAtEvent(e, uiState.isDrawing);
+      });
+      window.addEventListener('mouseup', () => {
+        uiState.isDrawing = false;
+      });
+      compCanvas.addEventListener('mouseleave', () => {
+        hoverBadge.textContent = 'Click or drag to draw pixels';
+      });
+      compCanvas.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        uiState.isDrawing = true;
+        paintAtEvent(e, true);
+      }, { passive: false });
+      compCanvas.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+        if (uiState.isDrawing) paintAtEvent(e, true);
+      }, { passive: false });
+      compCanvas.addEventListener('touchend', () => {
+        uiState.isDrawing = false;
+      });
+
+      // Flatten 1D Strip Hover Interaction
+      const stripCanvas = document.getElementById('flattenStripCanvas');
+      const inspectStrip = (e) => {
+        const rect = stripCanvas.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const ratio = Math.max(0, Math.min(0.9999, (clientX - rect.left) / rect.width));
+        uiState.mlpAnim.hoverFlatIdx = Math.floor(ratio * forwardCache.flatten.len);
+        renderStage1Flatten();
+      };
+      stripCanvas.addEventListener('mousemove', inspectStrip);
+      stripCanvas.addEventListener('click', inspectStrip);
+      stripCanvas.addEventListener('mouseleave', () => {
+        uiState.mlpAnim.hoverFlatIdx = -1;
+        renderStage1Flatten();
+      });
+    }
+
+    // =========================================================================
+    // 9. INITIALIZATION ON WINDOW LOAD
+    // =========================================================================
+    window.onload = function () {
+      calibrateMlpWeightsForSize(IMG_SIZE);
+      setupInteractiveCanvases();
+      loadPreset('circle');
+    };
+  </script>
+</body>
+</html>
