@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transposed Convolution — Interactive</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --ink: #1f2328; --muted: #6b7280; --line: #e5e7eb;
+    --accent: #d6336c; --accent-soft: #fde7ef; --blue: #2563eb; --blue-soft: #dbeafe; --green: #16a34a; --orange: #ea580c; --yellow-soft: #fef3c7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 20px 24px 0; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  h3 { font-size: 13px; margin: 0 0 6px; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); }
+  .tab { padding: 8px 14px; border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; cursor: pointer; font-size: 14px; color: var(--muted); background: none; }
+  .tab.active { background: var(--card); border-color: var(--line); color: var(--ink); font-weight: 600; margin-bottom: -1px; }
+  main { padding: 18px 24px 30px; }
+  section { display: none; }
+  section.active { display: block; }
+  .controls { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; font-size: 14px; }
+  .controls label { display: flex; align-items: center; gap: 8px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: none; background: #fff; padding: 6px 12px; cursor: pointer; font-size: 13px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .btn { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; }
+  .btn:hover { border-color: var(--accent); }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; flex: 1; min-width: 320px; }
+  .flow { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .flow .op { color: var(--muted); font-size: 20px; }
+  .lbl { font-size: 12px; color: var(--muted); text-align: center; margin-top: 4px; font-family: ui-monospace, Menlo, monospace; }
+  .grid { display: grid; gap: 3px; }
+  .cell { width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; border-radius: 5px; background: #f3f4f6; font-family: ui-monospace, Menlo, monospace; font-size: 14px; position: relative; transition: background .15s; }
+  .cell input { width: 100%; height: 100%; border: none; background: transparent; text-align: center; font: inherit; border-radius: 5px; }
+  .cell input:focus { outline: 2px solid var(--blue); }
+  .cell.hl { background: var(--accent-soft); outline: 2px solid var(--accent); }
+  .cell.hl2 { background: var(--blue-soft); outline: 2px solid var(--blue); }
+  .cell.done { background: #fff; outline: 1px solid var(--line); }
+  .cell.zero { color: #c0c4cc; }
+  .cell.pad { background: #fafafa; color: #d1d5db; }
+  .cell .badge { position: absolute; top: 1px; right: 3px; font-size: 9px; color: var(--muted); }
+  .cell.kern { background: var(--yellow-soft); }
+  .formula { font-family: ui-monospace, Menlo, monospace; font-size: 13px; background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 12px; min-height: 40px; line-height: 1.6; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; margin-left: 6px; vertical-align: 2px; }
+  .tag.g { background: var(--accent-soft); color: var(--accent); }
+  .tag.s { background: var(--blue-soft); color: var(--blue); }
+  .note { background: var(--accent-soft); border-radius: 8px; padding: 10px 14px; font-size: 13px; margin-top: 14px; line-height: 1.5; }
+  .note b { color: var(--accent); }
+  table.mat { border-collapse: collapse; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  table.mat td { width: 26px; height: 24px; text-align: center; border: 1px solid #f1f1ef; cursor: default; }
+  table.mat td.nz { background: var(--yellow-soft); font-weight: 600; }
+  table.mat td.hl { background: var(--accent); color: #fff; }
+  table.mat td.hlc { background: var(--blue-soft); }
+  table.mat th { font-weight: 400; color: var(--muted); font-size: 10px; padding: 0 3px; }
+  .vec td { width: 32px !important; }
+  canvas { image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; }
+  .imgs { display: flex; flex-wrap: wrap; gap: 12px; }
+  .imgs figure { margin: 0; text-align: center; font-size: 12px; }
+  .imgs figcaption { margin-top: 4px; }
+  .imgs figcaption span { display: block; color: var(--muted); font-size: 11px; }
+  .ok { color: var(--green); font-weight: 700; }
+  .kview { display: inline-grid; gap: 2px; vertical-align: middle; }
+  .kview div { width: 34px; height: 22px; font-size: 10px; display: flex; align-items: center; justify-content: center; background: var(--yellow-soft); border-radius: 3px; font-family: ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Transposed Convolution</h1>
+  <p>Why it is called convolution, how it differs from normal convolution, and how it compares with interpolation.</p>
+  <div class="tabs">
+    <button class="tab active" data-tab="step">① Step-by-step: Conv vs ConvT</button>
+    <button class="tab" data-tab="matrix">② Why "transpose"?</button>
+    <button class="tab" data-tab="lab">③ Upsampling lab</button>
+  </div>
+</header>
+
+<main>
+  <!-- ================= TAB 1 ================= -->
+  <section id="tab-step" class="active">
+    <div class="controls">
+      <span>Kernel size <span class="seg" id="kSel"><button data-v="2" class="on">2×2</button><button data-v="3">3×3</button></span></span>
+      <span>Stride <span class="seg" id="sSel"><button data-v="1" class="on">1</button><button data-v="2">2</button></span></span>
+      <span>Kernel (shared, click to edit) <span class="grid" id="kGrid" style="display:inline-grid; vertical-align:middle"></span></span>
+      <span style="display:flex; gap:6px">
+        <button class="btn" id="bReset">⟲ Reset</button>
+        <button class="btn" id="bPrev">◀ Prev</button>
+        <button class="btn" id="bNext">Next ▶</button>
+        <button class="btn" id="bPlay">▶▶ Play</button>
+      </span>
+      <span id="stepLbl" class="lbl" style="margin:0">step 0 / 4</span>
+    </div>
+
+    <div class="row">
+      <div class="card">
+        <h2>Normal Convolution <span class="tag g">GATHER: many → one</span></h2>
+        <p class="sub">The kernel window slides over the input. Each step sums one window into <b>one</b> output cell.</p>
+        <div class="flow">
+          <div><div class="grid" id="cIn"></div><div class="lbl" id="cInLbl"></div></div>
+          <div class="op">→</div>
+          <div><div class="grid" id="cOut"></div><div class="lbl">output 2×2</div></div>
+        </div>
+        <div class="formula" id="cF"></div>
+      </div>
+      <div class="card">
+        <h2>Transposed Convolution <span class="tag s">SCATTER: one → many</span></h2>
+        <p class="sub">Each step takes <b>one</b> input cell, multiplies the whole kernel, and adds it onto the output. Hover an output cell to see where its value comes from.</p>
+        <div class="flow">
+          <div><div class="grid" id="tIn"></div><div class="lbl">input 2×2</div></div>
+          <div class="op">→</div>
+          <div><div class="grid" id="tOut"></div><div class="lbl" id="tOutLbl"></div></div>
+        </div>
+        <div class="formula" id="tF"></div>
+      </div>
+    </div>
+    <div class="note" id="note1"></div>
+  </section>
+
+  <!-- ================= TAB 2 ================= -->
+  <section id="tab-matrix">
+    <div class="controls">
+      <span>Kernel 2×2 (click to edit) <span class="grid" id="mK" style="display:inline-grid; vertical-align:middle"></span></span>
+      <span class="sub" style="margin:0">Hover any cell of <b>C</b> or a column of <b>Cᵀ</b>.</span>
+    </div>
+    <div class="row">
+      <div class="card">
+        <h2>Conv as a matrix: <code>y = C · x</code></h2>
+        <p class="sub">Flatten the 3×3 input into 9 values. <b>C</b> (4×9) holds the kernel values; each row = one output cell.</p>
+        <div class="flow">
+          <div><div class="grid" id="mx"></div><div class="lbl">x (3×3)</div></div>
+          <div class="op">⇒</div>
+          <div><table class="mat" id="mC"></table><div class="lbl">C (4×9)</div></div>
+          <div class="op">·</div>
+          <div><table class="mat vec" id="mxv"></table><div class="lbl">x (9)</div></div>
+          <div class="op">=</div>
+          <div><table class="mat vec" id="myv"></table><div class="lbl">y (4)</div></div>
+          <div class="op">⇒</div>
+          <div><div class="grid" id="my"></div><div class="lbl">y (2×2)</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:16px">
+      <div class="card">
+        <h2>Transposed conv: <code>Y = Cᵀ · X</code></h2>
+        <p class="sub">Same numbers, matrix flipped to 9×4 → maps 4 values back to 9. Each <b>column</b> of Cᵀ is the kernel "pasted" at one position — exactly the scatter step of tab ①.</p>
+        <div class="flow">
+          <div><div class="grid" id="mX"></div><div class="lbl">X (2×2)</div></div>
+          <div class="op">⇒</div>
+          <div><table class="mat" id="mCT"></table><div class="lbl">Cᵀ (9×4)</div></div>
+          <div class="op">·</div>
+          <div><table class="mat vec" id="mXv"></table><div class="lbl">X (4)</div></div>
+          <div class="op">=</div>
+          <div><table class="mat vec" id="mYv"></table><div class="lbl">Y (9)</div></div>
+          <div class="op">⇒</div>
+          <div><div class="grid" id="mY"></div><div class="lbl">Y (3×3)</div></div>
+        </div>
+        <div class="formula" id="mF">Hover a column of Cᵀ.</div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:16px">
+      <div class="card">
+        <h2>Zero-insertion view: it is still a normal convolution</h2>
+        <p class="sub">1) insert <code>stride − 1</code> zeros between pixels · 2) pad <code>k − 1</code> zeros around · 3) normal conv with the kernel rotated 180°.</p>
+        <div class="controls" style="border:none; padding:0; margin-bottom:10px">
+          <span>Stride <span class="seg" id="zS"><button data-v="1" class="on">1</button><button data-v="2">2</button></span></span>
+        </div>
+        <div class="flow">
+          <div><div class="grid" id="zX"></div><div class="lbl">X (2×2)</div></div>
+          <div class="op">→</div>
+          <div><div class="grid" id="zPad"></div><div class="lbl" id="zPadLbl"></div></div>
+          <div class="op">⊛</div>
+          <div><div class="grid" id="zK"></div><div class="lbl">kernel rotated 180°</div></div>
+          <div class="op">=</div>
+          <div><div class="grid" id="zOut"></div><div class="lbl">normal conv result</div></div>
+          <div class="op">vs</div>
+          <div><div class="grid" id="zRef"></div><div class="lbl">scatter result</div></div>
+        </div>
+        <div class="formula" id="zF"></div>
+      </div>
+    </div>
+    <div class="note"><b>Same weights, transposed matrix, opposite direction.</b> Conv: 9 → 4 values. Transposed conv: 4 → 9 values. It restores the <b>shape</b>, not the original numbers — it is not an inverse.</div>
+  </section>
+
+  <!-- ================= TAB 3 ================= -->
+  <section id="tab-lab">
+    <div class="controls">
+      <label>Image
+        <select id="src">
+          <option value="digit">Digit "3"</option>
+          <option value="edge">Diagonal edge</option>
+          <option value="circle">Circle</option>
+          <option value="flat">Flat gray</option>
+        </select>
+      </label>
+      <span>Scale <span class="seg" id="scale"><button data-v="2" class="on">×2</button><button data-v="4">×4</button></span></span>
+      <label>ConvTranspose2d preset
+        <select id="preset">
+          <option value="bilinear">k=4, s=2, p=1 · bilinear kernel</option>
+          <option value="sharp">k=8, s=2, p=3 · sharpen kernel (“learned”)</option>
+          <option value="nearest">k=2, s=2 · ones kernel</option>
+          <option value="k3">k=3, s=2, p=1 · uniform kernel</option>
+          <option value="random">k=4, s=2, p=1 · random init</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="card">
+      <div class="imgs">
+        <figure><canvas id="lIn" width="168" height="168"></canvas><figcaption>Input<span id="inSize"></span></figcaption></figure>
+        <figure><canvas id="lN" width="168" height="168"></canvas><figcaption>Nearest<span>0 params</span></figcaption></figure>
+        <figure><canvas id="lB" width="168" height="168"></canvas><figcaption>Bilinear<span>0 params</span></figcaption></figure>
+        <figure><canvas id="lC" width="168" height="168"></canvas><figcaption>Bicubic<span>0 params</span></figcaption></figure>
+        <figure><canvas id="lT" width="168" height="168"></canvas><figcaption><b style="color:var(--accent)">ConvTranspose2d</b><span id="tInfo"></span></figcaption></figure>
+      </div>
+      <div class="flow" style="margin-top:16px; align-items:flex-start">
+        <div>
+          <h3>ConvT kernel</h3>
+          <div class="kview" id="kv"></div>
+        </div>
+        <div>
+          <h3>Overlap count (how many pasted blocks hit each pixel)</h3>
+          <canvas id="ov" width="168" height="168"></canvas>
+          <div class="lbl" id="ovLbl"></div>
+        </div>
+        <div class="note" id="note3" style="flex:1; min-width:280px; margin-top:22px"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+// ---------- shared helpers ----------
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === t));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("active", s.id === "tab-" + t.dataset.tab));
+});
+function segment(id, onChange) {
+  const el = document.getElementById(id);
+  el.querySelectorAll("button").forEach(b => b.onclick = () => {
+    el.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    onChange(b.dataset.v);
+  });
+}
+const zeros = (h, w) => [...Array(h)].map(() => Array(w).fill(0));
+const fmt = v => Number.isInteger(v) ? String(v) : v.toFixed(1);
+
+// Build a grid of cells. opts: editable(onEdit), cls(i,j), text(i,j), hover(i,j)
+function drawGrid(el, H, W, opts) {
+  el.style.gridTemplateColumns = `repeat(${W}, 38px)`;
+  el.innerHTML = "";
+  for (let i = 0; i < H; i++) for (let j = 0; j < W; j++) {
+    const c = document.createElement("div");
+    c.className = "cell " + (opts.cls ? opts.cls(i, j) : "");
+    if (opts.edit) {
+      const inp = document.createElement("input");
+      inp.value = opts.text(i, j);
+      inp.onchange = () => opts.edit(i, j, parseFloat(inp.value) || 0);
+      c.appendChild(inp);
+    } else c.innerHTML = opts.text(i, j);
+    if (opts.hover) { c.onmouseenter = () => opts.hover(i, j); c.onmouseleave = () => opts.hover(-1, -1); }
+    el.appendChild(c);
+  }
+}
+
+// ---------- core math (same as the Python from scratch) ----------
+function conv2d(x, k, s = 1) {
+  const kh = k.length, H = Math.floor((x.length - kh) / s) + 1, W = Math.floor((x[0].length - kh) / s) + 1, y = zeros(H, W);
+  for (let i = 0; i < H; i++) for (let j = 0; j < W; j++) {
+    let a = 0; for (let u = 0; u < kh; u++) for (let v = 0; v < kh; v++) a += x[i * s + u][j * s + v] * k[u][v];
+    y[i][j] = a;
+  }
+  return y;
+}
+function convT2d(x, k, s = 1, p = 0, op = 0) {
+  const kh = k.length, H = (x.length - 1) * s + kh + op, W = (x[0].length - 1) * s + kh + op, y = zeros(H, W);
+  for (let i = 0; i < x.length; i++) for (let j = 0; j < x[0].length; j++)
+    for (let u = 0; u < kh; u++) for (let v = 0; v < kh; v++) y[i * s + u][j * s + v] += x[i][j] * k[u][v];
+  return y.slice(p, H - p).map(r => r.slice(p, W - p));
+}
+
+// =====================================================
+// TAB 1: step-by-step
+// =====================================================
+let K1 = { 2: [[1, 0], [2, 1]], 3: [[1, 0, 1], [0, 2, 0], [1, 0, 1]] };
+let kk = 2, ss = 1, step = 0, timer = null;
+let convIn = null, tVals = [[1, 2], [3, 4]];
+const nOf = () => (2 - 1) * ss + kk;           // conv input size so that conv: n×n → 2×2 and convT: 2×2 → n×n
+function resetConvIn() { const n = nOf(); convIn = [...Array(n)].map((_, i) => [...Array(n)].map((_, j) => i * n + j + 1)); }
+resetConvIn();
+segment("kSel", v => { kk = +v; resetConvIn(); step = 0; render1(); });
+segment("sSel", v => { ss = +v; resetConvIn(); step = 0; render1(); });
+bReset.onclick = () => { stop(); step = 0; render1(); };
+bPrev.onclick = () => { stop(); step = Math.max(0, step - 1); render1(); };
+bNext.onclick = () => { stop(); step = Math.min(4, step + 1); render1(); };
+bPlay.onclick = () => {
+  if (timer) return stop();
+  if (step >= 4) step = 0;
+  bPlay.textContent = "❚❚ Pause";
+  timer = setInterval(() => { step++; render1(); if (step >= 4) stop(); }, 1300);
+  render1();
+};
+function stop() { clearInterval(timer); timer = null; bPlay.textContent = "▶▶ Play"; }
+
+function render1() {
+  const K = K1[kk], n = nOf(), cur = step - 1, ci = Math.floor(cur / 2), cj = cur % 2;
+  stepLbl.textContent = `step ${step} / 4`;
+  drawGrid(kGrid, kk, kk, { cls: () => "kern", text: (i, j) => K[i][j], edit: (i, j, v) => { K[i][j] = v; render1(); } });
+
+  // ---- normal conv ----
+  const y = conv2d(convIn, K, ss);
+  const inWin = (i, j) => cur >= 0 && i >= ci * ss && i < ci * ss + kk && j >= cj * ss && j < cj * ss + kk;
+  drawGrid(cIn, n, n, { cls: (i, j) => inWin(i, j) ? "hl" : "", text: (i, j) => convIn[i][j], edit: (i, j, v) => { convIn[i][j] = v; render1(); } });
+  cInLbl.textContent = `input ${n}×${n}`;
+  drawGrid(cOut, 2, 2, {
+    cls: (i, j) => (i * 2 + j === cur ? "hl" : i * 2 + j < step ? "done" : ""),
+    text: (i, j) => i * 2 + j < step ? fmt(y[i][j]) : "?",
+  });
+  if (cur < 0) cF.innerHTML = "Press <b>Next ▶</b>. Conv will fill the 4 output cells one at a time.";
+  else {
+    const terms = [];
+    for (let u = 0; u < kk; u++) for (let v = 0; v < kk; v++) terms.push(`${convIn[ci * ss + u][cj * ss + v]}·${K[u][v]}`);
+    cF.innerHTML = `y[${ci},${cj}] = ${terms.join(" + ")} = <b>${fmt(y[ci][cj])}</b><br><span style="color:var(--muted)">${kk * kk} input values → 1 output value</span>`;
+  }
+
+  // ---- transposed conv (accumulate only the first `step` input cells) ----
+  const acc = zeros(n, n), cnt = zeros(n, n), src = [...Array(n)].map(() => [...Array(n)].map(() => []));
+  for (let t = 0; t < step; t++) {
+    const i = Math.floor(t / 2), j = t % 2;
+    for (let u = 0; u < kk; u++) for (let v = 0; v < kk; v++) {
+      acc[i * ss + u][j * ss + v] += tVals[i][j] * K[u][v];
+      cnt[i * ss + u][j * ss + v]++;
+      src[i * ss + u][j * ss + v].push(`${tVals[i][j]}·${K[u][v]}`);
+    }
+  }
+  const inPaste = (i, j) => cur >= 0 && i >= ci * ss && i < ci * ss + kk && j >= cj * ss && j < cj * ss + kk;
+  drawGrid(tIn, 2, 2, { cls: (i, j) => (i * 2 + j === cur ? "hl2" : ""), text: (i, j) => tVals[i][j], edit: (i, j, v) => { tVals[i][j] = v; render1(); } });
+  drawGrid(tOut, n, n, {
+    cls: (i, j) => inPaste(i, j) ? "hl2" : cnt[i][j] ? "done" : "zero",
+    text: (i, j) => `${fmt(acc[i][j])}${cnt[i][j] > 1 ? `<span class="badge">×${cnt[i][j]}</span>` : ""}`,
+    hover: (i, j) => {
+      if (i < 0) return tFormula();
+      tF.innerHTML = src[i][j].length
+        ? `Y[${i},${j}] = ${src[i][j].join(" + ")} = <b>${fmt(acc[i][j])}</b> <span style="color:var(--muted)">(${src[i][j].length} pasted block${src[i][j].length > 1 ? "s" : ""} overlap here)</span>`
+        : `Y[${i},${j}] = 0 so far (no block pasted here yet)`;
+    },
+  });
+  tOutLbl.textContent = `output ${n}×${n}`;
+  function tFormula() {
+    if (cur < 0) { tF.innerHTML = "Press <b>Next ▶</b>. ConvT will paste one scaled kernel per input cell."; return; }
+    const v = tVals[ci][cj], block = K.map(r => "[" + r.map(q => fmt(v * q)).join(", ") + "]").join(", ");
+    tF.innerHTML = `X[${ci},${cj}] = ${v} → ${v} × K = [${block}] → added at rows ${ci * ss}–${ci * ss + kk - 1}, cols ${cj * ss}–${cj * ss + kk - 1}<br><span style="color:var(--muted)">1 input value → ${kk * kk} output values · small "×n" = how many blocks overlap</span>`;
+  }
+  tFormula();
+
+  const overlap = kk > ss;
+  note1.innerHTML = `<b>Shapes mirror each other:</b> conv maps ${n}×${n} → 2×2, transposed conv maps 2×2 → ${n}×${n} with the same kernel. ` +
+    (overlap ? `With kernel ${kk} and stride ${ss} the pasted blocks <b>overlap</b> and are added (cells marked ×2, ×4).` : `With kernel ${kk} = stride ${ss} the pasted blocks <b>tile</b> the output without overlap — the image simply grows ×${ss}.`) +
+    (kk % ss !== 0 ? ` Kernel ${kk} is <b>not divisible</b> by stride ${ss}: some cells get more blocks than others → this is the root of the checkerboard artifact (see tab ③).` : "");
+}
+render1();
+
+// =====================================================
+// TAB 2: matrix view & zero insertion
+// =====================================================
+const MK = [[1, 0], [2, 1]];
+const X9 = [[1, 2, 3], [4, 5, 6], [7, 8, 9]];
+const X4 = [[1, 2], [3, 4]];
+let zStride = 1;
+segment("zS", v => { zStride = +v; render2(); });
+
+function convMatrix(k) {         // 4×9 for a 3×3 input and 2×2 kernel
+  const C = zeros(4, 9);
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) C[i * 2 + j][(i + a) * 3 + (j + b)] = k[a][b];
+  return C;
+}
+let hov = null;   // {type:'C', r, c} or {type:'CT', col}
+function render2() {
+  drawGrid(mK, 2, 2, { cls: () => "kern", text: (i, j) => MK[i][j], edit: (i, j, v) => { MK[i][j] = v; render2(); } });
+  const C = convMatrix(MK), x = X9.flat(), y = C.map(r => r.reduce((a, v, c) => a + v * x[c], 0));
+  const CT = C[0].map((_, c) => C.map(r => r[c])), X = X4.flat(), Y = CT.map(r => r.reduce((a, v, c) => a + v * X[c], 0));
+
+  const hC = hov && hov.type === "C", hT = hov && hov.type === "CT";
+  // C table
+  mC.innerHTML = "<tr><th></th>" + [...Array(9)].map((_, c) => `<th>x${c}</th>`).join("") + "</tr>" +
+    C.map((r, ri) => `<tr><th>y${ri}</th>` + r.map((v, c) => `<td data-r="${ri}" data-c="${c}" class="${hC && hov.r === ri && hov.c === c ? "hl" : hC && (hov.r === ri) ? "hlc" : v ? "nz" : ""}">${fmt(v)}</td>`).join("") + "</tr>").join("");
+  mxv.innerHTML = x.map((v, c) => `<tr><td class="${hC && hov.c === c ? "hl" : ""}">${v}</td></tr>`).join("");
+  myv.innerHTML = y.map((v, r) => `<tr><td class="${hC && hov.r === r ? "hl" : ""}">${fmt(v)}</td></tr>`).join("");
+  drawGrid(mx, 3, 3, { cls: (i, j) => hC && hov.c === i * 3 + j ? "hl" : "", text: (i, j) => X9[i][j] });
+  drawGrid(my, 2, 2, { cls: (i, j) => hC && hov.r === i * 2 + j ? "hl" : "", text: (i, j) => fmt(y[i * 2 + j]) });
+  mC.querySelectorAll("td").forEach(td => {
+    td.onmouseenter = () => { hov = { type: "C", r: +td.dataset.r, c: +td.dataset.c }; render2(); };
+    td.onmouseleave = () => { hov = null; render2(); };
+  });
+
+  // CT table
+  mCT.innerHTML = "<tr><th></th>" + [...Array(4)].map((_, c) => `<th>X${c}</th>`).join("") + "</tr>" +
+    CT.map((r, ri) => `<tr><th>Y${ri}</th>` + r.map((v, c) => `<td data-c="${c}" class="${hT && hov.col === c ? (v ? "hl" : "hlc") : v ? "nz" : ""}">${fmt(v)}</td>`).join("") + "</tr>").join("");
+  mXv.innerHTML = X.map((v, c) => `<tr><td class="${hT && hov.col === c ? "hl" : ""}">${v}</td></tr>`).join("");
+  mYv.innerHTML = Y.map((v, r) => `<tr><td class="${hT && CT[r][hov.col] ? "hl" : ""}">${fmt(v)}</td></tr>`).join("");
+  drawGrid(mX, 2, 2, { cls: (i, j) => hT && hov.col === i * 2 + j ? "hl2" : "", text: (i, j) => X4[i][j] });
+  drawGrid(mY, 3, 3, { cls: (i, j) => hT && CT[i * 3 + j][hov.col] ? "hl2" : "", text: (i, j) => fmt(Y[i * 3 + j]) });
+  mCT.querySelectorAll("td").forEach(td => {
+    td.onmouseenter = () => { hov = { type: "CT", col: +td.dataset.c }; render2(); };
+    td.onmouseleave = () => { hov = null; render2(); };
+  });
+  if (hT) {
+    const c = hov.col, i = Math.floor(c / 2), j = c % 2;
+    mF.innerHTML = `Column X${c} of Cᵀ = kernel placed at rows ${i}–${i + 1}, cols ${j}–${j + 1}. Multiplying by X${c} = ${X[c]} pastes ${X[c]} × K there — the same as scatter step ${c + 1} in tab ①.`;
+  } else if (hC) {
+    mF.innerHTML = `C[${hov.r}, ${hov.c}] = ${fmt(C[hov.r][hov.c])}: how much input x${hov.c} contributes to output y${hov.r}. In Cᵀ the same number links X${hov.r} → Y${hov.c} (direction reversed).`;
+  } else mF.textContent = "Hover a column of Cᵀ.";
+
+  // zero-insertion
+  const s = zStride, k = 2, n0 = (2 - 1) * s + 1, N = n0 + 2 * (k - 1);
+  const Z = zeros(N, N), isPad = zeros(N, N).map(r => r.map(() => true)), isData = zeros(N, N);
+  for (let i = 0; i < n0; i++) for (let j = 0; j < n0; j++) isPad[i + k - 1][j + k - 1] = false;
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { Z[i * s + k - 1][j * s + k - 1] = X4[i][j]; isData[i * s + k - 1][j * s + k - 1] = 1; }
+  const KF = MK.map(r => [...r].reverse()).reverse();
+  const out = conv2d(Z, KF), ref = convT2d(X4, MK, s);
+  drawGrid(zX, 2, 2, { cls: () => "", text: (i, j) => X4[i][j] });
+  drawGrid(zPad, N, N, { cls: (i, j) => isData[i][j] ? "hl2" : isPad[i][j] ? "pad" : "zero", text: (i, j) => Z[i][j] });
+  zPadLbl.textContent = `${s - 1} zero${s - 1 === 1 ? "" : "s"} inserted + pad ${k - 1} → ${N}×${N}`;
+  drawGrid(zK, 2, 2, { cls: () => "kern", text: (i, j) => KF[i][j] });
+  drawGrid(zOut, out.length, out.length, { cls: () => "done", text: (i, j) => fmt(out[i][j]) });
+  drawGrid(zRef, ref.length, ref.length, { cls: () => "done", text: (i, j) => fmt(ref[i][j]) });
+  const same = out.flat().every((v, i) => Math.abs(v - ref.flat()[i]) < 1e-9);
+  zF.innerHTML = same ? `<span class="ok">✓ identical</span> — a transposed conv with stride ${s} = a normal conv (stride 1) over the zero-inserted input. Moving 1 step on the zero-inserted grid = moving 1/${s} of a real pixel → "fractionally-strided convolution".` : "different";
+}
+render2();
+
+// =====================================================
+// TAB 3: upsampling lab
+// =====================================================
+const N0 = 12;
+let scale = 2;
+segment("scale", v => { scale = +v; render3(); });
+src.onchange = preset.onchange = render3;
+
+function makeSource(kind) {
+  if (kind === "digit") {
+    const c = document.createElement("canvas"); c.width = c.height = N0;
+    const g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, N0, N0);
+    g.fillStyle = "#fff"; g.font = "bold 11px Arial, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("3", 6, 6.5);
+    const d = g.getImageData(0, 0, N0, N0).data;
+    return [...Array(N0)].map((_, y) => [...Array(N0)].map((_, x) => d[(y * N0 + x) * 4] / 255));
+  }
+  return [...Array(N0)].map((_, y) => [...Array(N0)].map((_, x) => {
+    if (kind === "edge") return x > y ? 1 : 0;
+    if (kind === "circle") return Math.hypot(x - 5.5, y - 5.5) < 4 ? 1 : 0;
+    return 0.5;
+  }));
+}
+const clampI = (v, n) => Math.max(0, Math.min(n - 1, v));
+function nearest(g, f) { const n = g.length; return [...Array(n * f)].map((_, y) => [...Array(n * f)].map((_, x) => g[Math.floor(y / f)][Math.floor(x / f)])); }
+function bilinear(g, f) {
+  const n = g.length;
+  return [...Array(n * f)].map((_, y) => [...Array(n * f)].map((_, x) => {
+    const sy = Math.max(0, (y + 0.5) / f - 0.5), sx = Math.max(0, (x + 0.5) / f - 0.5);
+    const y0 = Math.floor(sy), x0 = Math.floor(sx), wy = sy - y0, wx = sx - x0, y1 = clampI(y0 + 1, n), x1 = clampI(x0 + 1, n);
+    return g[y0][x0] * (1 - wy) * (1 - wx) + g[y0][x1] * (1 - wy) * wx + g[y1][x0] * wy * (1 - wx) + g[y1][x1] * wy * wx;
+  }));
+}
+function cubicW(t, a = -0.5) { t = Math.abs(t); return t <= 1 ? (a + 2) * t ** 3 - (a + 3) * t ** 2 + 1 : t < 2 ? a * t ** 3 - 5 * a * t ** 2 + 8 * a * t - 4 * a : 0; }
+function bicubic(g, f) {
+  const n = g.length;
+  return [...Array(n * f)].map((_, y) => [...Array(n * f)].map((_, x) => {
+    const sy = (y + 0.5) / f - 0.5, sx = (x + 0.5) / f - 0.5, y0 = Math.floor(sy), x0 = Math.floor(sx);
+    let a = 0;
+    for (let j = -1; j <= 2; j++) for (let i = -1; i <= 2; i++) a += g[clampI(y0 + j, n)][clampI(x0 + i, n)] * cubicW(sy - (y0 + j)) * cubicW(sx - (x0 + i));
+    return a;
+  }));
+}
+function seeded(seed) { let s = seed; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; }
+function presetKernel(name) {
+  const outer = w => w.map(a => w.map(b => a * b));
+  if (name === "bilinear") return { k: outer([0.25, 0.75, 0.75, 0.25]), s: 2, p: 1, op: 0 };
+  if (name === "sharp") return { k: outer([...Array(8)].map((_, t) => cubicW((t - 3.5) / 2, -1.2))), s: 2, p: 3, op: 0 };
+  if (name === "nearest") return { k: outer([1, 1]), s: 2, p: 0, op: 0 };
+  if (name === "k3") return { k: outer([2 / 3, 2 / 3, 2 / 3]), s: 2, p: 1, op: 1 };
+  const r = seeded(42);
+  return { k: [...Array(4)].map(() => [...Array(4)].map(() => +(0.5 * (r() * 2 - 1) + 0.25).toFixed(2))), s: 2, p: 1, op: 0 };
+}
+function drawImg(canvas, g, lo = 0, hi = 1) {
+  const ctx = canvas.getContext("2d"), n = g.length, c = canvas.width / n;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const t = Math.max(0, Math.min(1, (g[y][x] - lo) / (hi - lo))), v = Math.round(255 * t);
+    ctx.fillStyle = `rgb(${v},${v},${v})`; ctx.fillRect(x * c, y * c, Math.ceil(c), Math.ceil(c));
+  }
+}
+function repeat(fn, g, times) { for (let i = 0; i < times; i++) g = fn(g); return g; }
+
+function render3() {
+  const img = makeSource(src.value), times = scale === 2 ? 1 : 2, P = presetKernel(preset.value);
+  drawImg(lIn, img);
+  inSize.textContent = `${N0}×${N0}`;
+  drawImg(lN, repeat(g => nearest(g, 2), img, times));
+  drawImg(lB, repeat(g => bilinear(g, 2), img, times));
+  drawImg(lC, repeat(g => bicubic(g, 2), img, times));
+  const up = repeat(g => convT2d(g, P.k, P.s, P.p, P.op), img, times);
+  drawImg(lT, up);
+  tInfo.textContent = `${P.k.length}×${P.k.length} kernel · ${P.k.length ** 2} params (per channel pair)`;
+
+  kv.style.gridTemplateColumns = `repeat(${P.k.length}, 34px)`;
+  kv.innerHTML = P.k.flat().map(v => `<div>${v.toFixed(2)}</div>`).join("");
+
+  const ones = zeros(N0, N0).map(r => r.map(() => 1));
+  const cntK = P.k.map(r => r.map(() => 1));
+  const cnt = convT2d(ones, cntK, P.s, P.p, P.op);
+  const mx = Math.max(...cnt.flat()), b = P.k.length;
+  drawImg(ov, cnt, 0, mx);
+  const inner = cnt.slice(b, -b).map(r => r.slice(b, -b)).flat(), even = Math.min(...inner) === Math.max(...inner);
+  ovLbl.textContent = even ? `inside: every pixel = ${inner[0]} → even` : `inside: values ${[...new Set(inner)].sort((a, c) => a - c).join(", ")} → uneven!`;
+
+  const msg = {
+    bilinear: `With the kernel <code>outer([0.25, 0.75, 0.75, 0.25])</code>, transposed conv gives <b>the same result as bilinear</b> (compare the two images). Interpolation is a special case — a trained ConvT can start here and improve.`,
+    sharp: `A hand-made 8×8 kernel with negative side lobes (the kind of pattern training often learns). Compared to bilinear and bicubic, edges become <b>sharper</b>. Interpolation can never do this because its weights are fixed.`,
+    nearest: `<code>k=2, s=2</code> with a kernel of ones: each pixel is pasted as a 2×2 block, exactly like <b>nearest</b> upsampling. Kernel 2 is divisible by stride 2 → the overlap map is even.`,
+    k3: `<code>k=3, s=2</code>: 3 is <b>not divisible</b> by 2, so some pixels get 1 block, some 2, some 4 (see the overlap map). Choose <b>Flat gray</b> — the output should be flat but shows a <b>checkerboard</b> grid.`,
+    random: `Before training the kernel is random, so the output is noisy and blotchy. Interpolation works immediately; transposed conv must be <b>trained</b> first.`,
+  };
+  note3.innerHTML = msg[preset.value];
+}
+render3();
+</script>
+</body>
+</html>

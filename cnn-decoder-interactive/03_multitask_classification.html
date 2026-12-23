@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi-Task Classification — Interactive</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --ink: #1f2328; --muted: #6b7280; --line: #e5e7eb;
+    --accent: #d6336c; --accent-soft: #fde7ef; --blue: #2563eb; --blue-soft: #dbeafe; --green: #16a34a; --orange: #ea580c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Thonburi", "Tahoma", sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 20px 24px 0; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+  main { padding: 0 24px 30px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; font-size: 14px; }
+  .controls label { display: flex; align-items: center; gap: 8px; }
+  .controls input[type=range] { width: 110px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: none; background: #fff; padding: 6px 12px; cursor: pointer; font-size: 13px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .digits { display: inline-flex; gap: 3px; }
+  .digits button { width: 30px; height: 30px; border: 1px solid var(--line); background: #fff; border-radius: 6px; cursor: pointer; font-size: 16px; }
+  .digits button.on { background: var(--ink); color: #fff; }
+  .btn { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; }
+  .layout { display: grid; grid-template-columns: auto auto auto 1fr; gap: 10px; align-items: center; }
+  .stage { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .stage h3 { margin: 0; font-size: 13px; }
+  .shape { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--muted); }
+  .arrow { color: var(--muted); font-size: 22px; text-align: center; }
+  .heads { display: flex; flex-direction: column; gap: 10px; }
+  .head { align-items: stretch; }
+  .head.a { border-left: 4px solid var(--accent); }
+  .head.b { border-left: 4px solid var(--blue); }
+  canvas { image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; }
+  .bar { display: grid; grid-template-columns: 54px 1fr 46px; align-items: center; gap: 6px; font-size: 12px; margin: 2px 0; }
+  .bar .track { background: #f1f1ef; height: 12px; border-radius: 3px; overflow: hidden; }
+  .bar .fill { height: 100%; background: #c7c9cc; }
+  .head.a .bar.top .fill { background: var(--accent); }
+  .head.b .bar.top .fill { background: var(--blue); }
+  .bar.top { font-weight: 700; }
+  .mono { font-family: ui-monospace, Menlo, monospace; }
+  .pred { font-size: 15px; font-weight: 700; }
+  .loss { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-top: 16px; }
+  .loss h3 { margin: 0 0 8px; font-size: 14px; }
+  .stack { display: flex; height: 26px; border-radius: 6px; overflow: hidden; background: #f1f1ef; margin: 8px 0; max-width: 640px; }
+  .stack div { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 12px; white-space: nowrap; overflow: hidden; }
+  .note { background: var(--accent-soft); border-radius: 8px; padding: 10px 14px; font-size: 13px; margin-top: 14px; line-height: 1.5; }
+  .note b { color: var(--accent); }
+  .disclaimer { font-size: 12px; color: var(--muted); margin-top: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Multi-Task Classification</h1>
+  <p>One shared encoder, two classification heads: <b style="color:#d6336c">which digit?</b> (10 classes) and <b style="color:#2563eb">which script?</b> (Arabic / Thai).</p>
+</header>
+<main>
+  <div class="controls">
+    <span>Script <span class="seg" id="scriptSel"><button data-v="0" class="on">Arabic 0–9</button><button data-v="1">Thai ๐–๙</button></span></span>
+    <span>Digit <span class="digits" id="digitSel"></span></span>
+    <label>Handwriting variation <input id="jit" type="range" min="0" max="100" value="35"></label>
+    <label>Noise <input id="noise" type="range" min="0" max="60" value="15"></label>
+    <button class="btn" id="newSample">↻ New sample</button>
+  </div>
+
+  <div class="layout">
+    <div class="stage">
+      <h3>Input</h3>
+      <canvas id="cIn" width="168" height="168"></canvas>
+      <div class="shape">(1, 1, 28, 28)</div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="stage">
+      <h3>Shared encoder → latent z</h3>
+      <canvas id="cZ" width="200" height="168"></canvas>
+      <div class="shape">(1, 128)</div>
+    </div>
+    <div class="heads">
+      <div class="stage head a">
+        <h3>Head A · <code>digit_head = Linear(128, 10)</code></h3>
+        <div id="barsA"></div>
+        <div class="shape">(1, 10) → softmax → <span class="pred" id="predA" style="color:var(--accent)"></span></div>
+      </div>
+      <div class="stage head b">
+        <h3>Head B · <code>script_head = Linear(128, 2)</code></h3>
+        <div id="barsB"></div>
+        <div class="shape">(1, 2) → softmax → <span class="pred" id="predB" style="color:var(--blue)"></span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="loss">
+    <h3>How the two heads would be trained together (preview of next class)</h3>
+    <div class="controls" style="border:none; padding:0; margin:0">
+      <label>λ<sub>digit</sub> <input id="l1" type="range" min="0" max="200" value="100"><span class="mono" id="l1v"></span></label>
+      <label>λ<sub>script</sub> <input id="l2" type="range" min="0" max="200" value="100"><span class="mono" id="l2v"></span></label>
+    </div>
+    <div class="stack" id="stack"></div>
+    <div class="mono" id="lossTxt" style="font-size:13px"></div>
+  </div>
+
+  <div class="note" id="note"></div>
+  <div class="disclaimer">Simulation of a trained network: the shared latent is computed from the similarity of the input to 20 digit prototypes (10 Arabic + 10 Thai); each head reads the same latent in a different way. Glyphs are drawn with your system font.</div>
+</main>
+
+<script>
+const ARABIC = "0123456789".split(""), THAI = "๐๑๒๓๔๕๖๗๘๙".split("");
+let script = 0, digit = 3, seed = 1;
+const segBtns = document.querySelectorAll("#scriptSel button");
+segBtns.forEach(b => b.onclick = () => { segBtns.forEach(x => x.classList.toggle("on", x === b)); script = +b.dataset.v; buildDigits(); update(); });
+function buildDigits() {
+  digitSel.innerHTML = (script ? THAI : ARABIC).map((g, i) => `<button class="${i === digit ? "on" : ""}" data-d="${i}">${g}</button>`).join("");
+  digitSel.querySelectorAll("button").forEach(b => b.onclick = () => { digit = +b.dataset.d; buildDigits(); update(); });
+}
+jit.oninput = noise.oninput = update;
+l1.oninput = l2.oninput = update;
+newSample.onclick = () => { seed++; update(); };
+
+function rand(s) { return () => (s = (s * 16807) % 2147483647) / 2147483647; }
+function gauss(r) { return Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(2 * Math.PI * r()); }
+
+// render a glyph to a 28x28 grayscale array (white on black, like MNIST)
+function glyph(ch, tx = 0, ty = 0, rot = 0, scale = 1, weight = 600) {
+  const c = document.createElement("canvas"); c.width = c.height = 28;
+  const g = c.getContext("2d");
+  g.fillStyle = "#000"; g.fillRect(0, 0, 28, 28);
+  g.translate(14 + tx, 14 + ty); g.rotate(rot); g.scale(scale, scale);
+  g.fillStyle = "#fff"; g.font = `${weight} 20px -apple-system, "Segoe UI", Thonburi, Tahoma, sans-serif`;
+  g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(ch, 0, 1);
+  const d = g.getImageData(0, 0, 28, 28).data;
+  return [...Array(784)].map((_, i) => d[i * 4] / 255);
+}
+function blur(v) {        // 3x3 box blur — makes the similarity tolerant to small shifts
+  const o = Array(784).fill(0);
+  for (let y = 0; y < 28; y++) for (let x = 0; x < 28; x++) {
+    let s = 0, n = 0;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const X = x + i, Y = y + j; if (X >= 0 && X < 28 && Y >= 0 && Y < 28) { s += v[Y * 28 + X]; n++; } }
+    o[y * 28 + x] = s / n;
+  }
+  return o;
+}
+function center(v) {      // shift the ink's centre of mass to the middle (like MNIST pre-processing)
+  let m = 0, cx = 0, cy = 0;
+  v.forEach((q, i) => { m += q; cx += q * (i % 28); cy += q * Math.floor(i / 28); });
+  const dx = Math.round(13.5 - cx / m), dy = Math.round(13.5 - cy / m), o = Array(784).fill(0);
+  for (let y = 0; y < 28; y++) for (let x = 0; x < 28; x++) { const X = x - dx, Y = y - dy; if (X >= 0 && X < 28 && Y >= 0 && Y < 28) o[y * 28 + x] = v[Y * 28 + X]; }
+  return o;
+}
+const feat = v => blur(blur(center(v)));
+function cosine(a, b) {
+  const ma = a.reduce((s, v) => s + v, 0) / a.length, mb = b.reduce((s, v) => s + v, 0) / b.length;
+  let d = 0, na = 0, nb = 0;
+  for (let i = 0; i < a.length; i++) { const x = a[i] - ma, y = b[i] - mb; d += x * y; na += x * x; nb += y * y; }
+  return d / Math.sqrt(na * nb + 1e-9);
+}
+const PROTO = [...ARABIC, ...THAI].map(ch => feat(glyph(ch)));
+const lse = v => { const m = Math.max(...v); return m + Math.log(v.reduce((s, x) => s + Math.exp(x - m), 0)); };
+const softmax = v => { const m = Math.max(...v), e = v.map(x => Math.exp(x - m)), s = e.reduce((a, b) => a + b, 0); return e.map(x => x / s); };
+
+function bars(el, names, p) {
+  const top = p.indexOf(Math.max(...p));
+  el.innerHTML = names.map((n, i) => `<div class="bar ${i === top ? "top" : ""}"><span>${n}</span><div class="track"><div class="fill" style="width:${(p[i] * 100).toFixed(1)}%"></div></div><span class="mono">${(p[i] * 100).toFixed(1)}%</span></div>`).join("");
+  return top;
+}
+function drawVec(canvas, v) {
+  const g = canvas.getContext("2d"); g.clearRect(0, 0, canvas.width, canvas.height);
+  // 20 visible "units" of the latent (one per prototype), the rest faded
+  const W = canvas.width, rows = 10, cw = W / 2 - 6, rh = (canvas.height - 24) / rows;
+  g.font = "11px sans-serif"; g.fillStyle = "#6b7280";
+  g.fillText("Arabic-like", 4, 12); g.fillText("Thai-like", W / 2 + 4, 12);
+  const lo = Math.min(...v), hi = Math.max(...v);
+  v.forEach((s, k) => {
+    const col = k < 10 ? 0 : 1, row = k % 10, t = (s - lo) / (hi - lo + 1e-9);
+    g.fillStyle = `rgba(31,35,40,${0.08 + 0.92 * t})`;
+    g.fillRect(4 + col * (W / 2), 18 + row * rh, cw * Math.max(0.04, t), rh - 3);
+    g.fillStyle = "#9ca3af"; g.fillText((k < 10 ? ARABIC : THAI)[row], col * (W / 2) + cw - 6, 18 + row * rh + rh - 6);
+  });
+}
+
+function update() {
+  const r = rand(seed * 97 + digit * 13 + script * 7), J = +jit.value / 100, N = +noise.value / 100;
+  const ch = (script ? THAI : ARABIC)[digit];
+  let img = glyph(ch, J * 2.5 * gauss(r), J * 2.5 * gauss(r), J * 0.25 * gauss(r), 1 + J * 0.12 * gauss(r), J > 0.5 && r() > 0.5 ? 800 : 500);
+  img = img.map(v => Math.min(1, Math.max(0, v + N * gauss(r))));
+  // draw input
+  const g = cIn.getContext("2d"), c = cIn.width / 28;
+  img.forEach((v, i) => { const q = Math.round(v * 255); g.fillStyle = `rgb(${q},${q},${q})`; g.fillRect((i % 28) * c, Math.floor(i / 28) * c, c, c); });
+
+  // shared latent = similarity to 20 prototypes
+  const clean = img.map(v => (v > 0.35 ? v : 0));
+  const sim = PROTO.map(p => cosine(feat(clean), p));
+  drawVec(cZ, sim);
+  const k = 18;                                          // sharpness of the trained heads
+  const logitsDigit = [...Array(10)].map((_, d) => lse([k * sim[d], k * sim[10 + d]]));           // digit head: ignore the script
+  const logitsScript = [lse(sim.slice(0, 10).map(s => k * s)), lse(sim.slice(10).map(s => k * s))]; // script head: ignore the digit
+  const pA = softmax(logitsDigit), pB = softmax(logitsScript);
+  const a = bars(barsA, ARABIC.map((d, i) => `${d} / ${THAI[i]}`), pA);
+  const b = bars(barsB, ["Arabic", "Thai"], pB);
+  predA.textContent = `digit ${a}`; predB.textContent = b ? "Thai" : "Arabic";
+
+  // loss preview
+  const L1 = -Math.log(pA[digit] + 1e-9), L2 = -Math.log(pB[script] + 1e-9);
+  const w1 = +l1.value / 100, w2 = +l2.value / 100, T = w1 * L1 + w2 * L2;
+  l1v.textContent = w1.toFixed(2); l2v.textContent = w2.toFixed(2);
+  const scaleMax = Math.max(T, 0.5);
+  stack.innerHTML = `<div style="width:${(100 * w1 * L1 / scaleMax / 1.2).toFixed(1)}%; background:#d6336c">${w1 * L1 > 0.05 ? "λ₁·L_digit" : ""}</div><div style="width:${(100 * w2 * L2 / scaleMax / 1.2).toFixed(1)}%; background:#2563eb">${w2 * L2 > 0.05 ? "λ₂·L_script" : ""}</div>`;
+  lossTxt.textContent = `L_total = ${w1.toFixed(2)} × ${L1.toFixed(3)} + ${w2.toFixed(2)} × ${L2.toFixed(3)} = ${T.toFixed(3)}    (true: digit ${digit}, ${script ? "Thai" : "Arabic"})`;
+
+  const okA = a === digit, okB = b === script;
+  note.innerHTML = `Both heads read the <b>same latent z</b>: Head A adds up evidence across scripts to decide the digit; Head B adds up evidence across digits to decide the script. ` +
+    (okA && okB ? "Both answers are correct here. " : `<b>${!okA ? "Head A" : ""}${!okA && !okB ? " and " : ""}${!okB ? "Head B" : ""} got it wrong</b> — one task can fail while the other succeeds. `) +
+    `Try Thai <b>๐</b> vs Arabic <b>0</b>, or Thai <b>๗</b> vs <b>๓</b>: similar shapes make one head unsure. The λ sliders do not change the prediction; during training they decide <b>which task the shared encoder listens to more</b>.`;
+}
+buildDigits();
+update();
+</script>
+</body>
+</html>

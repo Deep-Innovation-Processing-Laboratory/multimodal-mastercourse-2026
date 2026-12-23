@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Classification Decoder — Interactive</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --ink: #1f2328; --muted: #6b7280; --line: #e5e7eb;
+    --accent: #d6336c; --accent-soft: #fde7ef; --blue: #2563eb; --green: #16a34a; --orange: #ea580c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 20px 24px 0; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+  .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); }
+  .tab { padding: 8px 14px; border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; cursor: pointer; font-size: 14px; color: var(--muted); background: none; }
+  .tab.active { background: var(--card); border-color: var(--line); color: var(--ink); font-weight: 600; margin-bottom: -1px; }
+  main { padding: 18px 24px 30px; }
+  section { display: none; }
+  section.active { display: block; }
+  .controls { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; font-size: 14px; }
+  .controls label { display: flex; align-items: center; gap: 8px; }
+  .controls input[type=range] { width: 120px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: none; background: #fff; padding: 6px 12px; cursor: pointer; font-size: 13px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .pipeline { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
+  .stage { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 120px; }
+  .stage h3 { margin: 0; font-size: 13px; }
+  .stage .shape { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--muted); }
+  .arrow { align-self: center; color: var(--muted); font-size: 22px; }
+  canvas { image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; }
+  .maps { display: grid; grid-template-columns: repeat(2, auto); gap: 6px; }
+  .maps figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; font-size: 11px; color: var(--muted); }
+  .bars { width: 200px; }
+  .bar { display: grid; grid-template-columns: 62px 1fr 46px; align-items: center; gap: 6px; font-size: 12px; margin: 3px 0; }
+  .bar .track { background: #f1f1ef; height: 14px; border-radius: 3px; overflow: hidden; }
+  .bar .fill { height: 100%; background: #c7c9cc; }
+  .bar.top .fill { background: var(--accent); }
+  .bar.top { font-weight: 600; }
+  .result { font-size: 18px; font-weight: 700; color: var(--accent); }
+  .note { background: var(--accent-soft); border-radius: 8px; padding: 10px 14px; font-size: 13px; margin-top: 14px; line-height: 1.5; }
+  .note b { color: var(--accent); }
+  .mono { font-family: ui-monospace, Menlo, monospace; }
+  .legend { display: flex; gap: 12px; font-size: 12px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; background: var(--c); }
+  .metric { font-size: 13px; }
+  .metric b { font-size: 16px; }
+  .disclaimer { font-size: 12px; color: var(--muted); margin-top: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Classification Decoder</h1>
+  <p>Follow a feature map through the decoder and see how it becomes a class — for the whole image or for every pixel.</p>
+  <div class="tabs">
+    <button class="tab active" data-tab="image">Image-level (Flatten vs GAP)</button>
+    <button class="tab" data-tab="pixel">Pixel-level (U-Net Segmentation)</button>
+  </div>
+</header>
+
+<main>
+  <!-- ================= TAB 1: IMAGE-LEVEL ================= -->
+  <section id="tab-image" class="active">
+    <div class="controls">
+      <label>Shape
+        <select id="shape">
+          <option value="0">Circle</option><option value="1">Square</option>
+          <option value="2">Triangle</option><option value="3">Cross</option>
+        </select>
+      </label>
+      <label>Move X <input id="dx" type="range" min="-4" max="4" value="0"></label>
+      <label>Move Y <input id="dy" type="range" min="-4" max="4" value="0"></label>
+      <label>Noise <input id="noise" type="range" min="0" max="60" value="10"></label>
+      <span>Decoder
+        <span class="seg" id="mode">
+          <button data-v="flatten" class="on">Flatten + Linear</button>
+          <button data-v="gap">GAP + Linear</button>
+        </span>
+      </span>
+    </div>
+
+    <div class="pipeline">
+      <div class="stage">
+        <h3>Input image</h3>
+        <canvas id="cIn" width="160" height="160"></canvas>
+        <div class="shape">(1, 1, 16, 16)</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <h3>Encoder → feature map</h3>
+        <div class="maps" id="maps"></div>
+        <div class="shape">(1, 4, 8, 8)</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <h3 id="vecTitle">Flatten</h3>
+        <canvas id="cVec" width="200" height="80"></canvas>
+        <div class="shape" id="vecShape">(1, 256)</div>
+        <div class="shape" id="wCount"></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <h3>Linear → logits → Softmax</h3>
+        <div class="bars" id="bars"></div>
+        <div class="shape">(1, 4)</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <h3>Prediction</h3>
+        <div class="result" id="pred">—</div>
+        <div class="shape" id="conf"></div>
+      </div>
+    </div>
+
+    <div class="note" id="note1"></div>
+    <div class="disclaimer">The encoder here is a real convolution with 4 hand-made shape kernels (no training). The Flatten decoder's weights favour the image centre, which is what an MLP learns when training objects are centred.</div>
+  </section>
+
+  <!-- ================= TAB 2: PIXEL-LEVEL ================= -->
+  <section id="tab-pixel">
+    <div class="controls">
+      <label>Move X <input id="px" type="range" min="9" max="23" value="16"></label>
+      <label>Move Y <input id="py" type="range" min="10" max="22" value="17"></label>
+      <label>Size <input id="ps" type="range" min="4" max="9" value="7"></label>
+      <span>Skip connections
+        <span class="seg" id="skip">
+          <button data-v="off">Off</button>
+          <button data-v="on" class="on">On</button>
+        </span>
+      </span>
+      <div class="legend">
+        <span style="--c:#f59e0b">pet</span><span style="--c:#dbeafe">background</span><span style="--c:#7c3aed">border</span>
+      </div>
+    </div>
+
+    <div class="pipeline">
+      <div class="stage">
+        <h3>Input image</h3>
+        <canvas id="sIn" width="192" height="192"></canvas>
+        <div class="shape">(1, 3, 32, 32)</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <h3>Bottleneck</h3>
+        <canvas id="s8" width="192" height="192"></canvas>
+        <div class="shape">(1, C, 8, 8)</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <h3>up2 <span id="skipTag2"></span></h3>
+        <canvas id="s16" width="192" height="192"></canvas>
+        <div class="shape">(1, C, 16, 16)</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <h3>up1 <span id="skipTag1"></span> → head</h3>
+        <canvas id="s32" width="192" height="192"></canvas>
+        <div class="shape">(1, 3, 32, 32) → argmax</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <h3>Ground truth</h3>
+        <canvas id="sGT" width="192" height="192"></canvas>
+        <div class="metric">Pixel accuracy <b id="acc">—</b></div>
+        <div class="metric">Border found <b id="bacc">—</b></div>
+      </div>
+    </div>
+
+    <div class="pipeline" style="margin-top:10px">
+      <div class="stage" style="flex-direction:row; gap:16px">
+        <div>
+          <h3>Hover any pixel of the output →</h3>
+          <div class="shape" id="hoverPos">pixel (–, –)</div>
+        </div>
+        <div class="bars" id="pixBars"></div>
+      </div>
+    </div>
+
+    <div class="note" id="note2"></div>
+    <div class="disclaimer">Simulation: each stage shows the class with the highest score at that resolution. With skips on, each decoder stage also mixes in the encoder features of the same size.</div>
+  </section>
+</main>
+
+<script>
+// ---------- tabs ----------
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === t));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("active", s.id === "tab-" + t.dataset.tab));
+});
+function segment(id, onChange) {
+  const el = document.getElementById(id);
+  el.querySelectorAll("button").forEach(b => b.onclick = () => {
+    el.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    onChange(b.dataset.v);
+  });
+}
+
+// ---------- drawing helpers ----------
+function drawGray(canvas, grid, lo = 0, hi = 1, color = [214, 51, 108]) {
+  const ctx = canvas.getContext("2d"), H = grid.length, W = grid[0].length;
+  const cw = canvas.width / W, ch = canvas.height / H;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const t = Math.max(0, Math.min(1, (grid[y][x] - lo) / (hi - lo || 1)));
+    const r = Math.round(255 + (color[0] - 255) * t), g = Math.round(255 + (color[1] - 255) * t), b = Math.round(255 + (color[2] - 255) * t);
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(x * cw, y * ch, Math.ceil(cw), Math.ceil(ch));
+  }
+}
+function softmax(v) { const m = Math.max(...v), e = v.map(x => Math.exp(x - m)), s = e.reduce((a, b) => a + b, 0); return e.map(x => x / s); }
+function rand(seed) { let s = seed; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
+function gauss(r) { return Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(2 * Math.PI * r()); }
+function renderBars(el, names, probs, logits) {
+  const top = probs.indexOf(Math.max(...probs));
+  el.innerHTML = names.map((n, i) => `
+    <div class="bar ${i === top ? "top" : ""}">
+      <span>${n}</span>
+      <div class="track"><div class="fill" style="width:${(probs[i] * 100).toFixed(1)}%"></div></div>
+      <span class="mono">${(probs[i] * 100).toFixed(1)}%</span>
+    </div>`).join("") + (logits ? `<div class="shape" style="margin-top:4px">logits: [${logits.map(v => v.toFixed(2)).join(", ")}]</div>` : "");
+  return top;
+}
+
+// =====================================================
+// TAB 1: Image-level classification
+// =====================================================
+const NAMES = ["Circle", "Square", "Triangle", "Cross"];
+// 7x7 shape kernels (outline drawings), centre at (3,3)
+const K = [
+  (x, y) => { const d = Math.hypot(x - 3, y - 3); return d > 2.2 && d < 3.4; },
+  (x, y) => Math.max(Math.abs(x - 3), Math.abs(y - 3)) === 3,
+  (x, y) => (y === 6 && x >= 0) || (Math.abs(x - 3) === Math.floor(y / 2) && y >= 0),
+  (x, y) => x === 3 || y === 3,
+].map(f => {
+  const k = []; let on = 0;
+  for (let y = 0; y < 7; y++) { k.push([]); for (let x = 0; x < 7; x++) { const v = f(x, y) ? 1 : 0; k[y].push(v); on += v; } }
+  const off = 49 - on;
+  return k.map(r => r.map(v => v ? 1 / on : -1 / off));   // zero-mean kernel
+});
+const KIMG = [
+  (x, y) => { const d = Math.hypot(x - 3, y - 3); return d > 2.2 && d < 3.4; },
+  (x, y) => Math.max(Math.abs(x - 3), Math.abs(y - 3)) === 3,
+  (x, y) => (y === 6) || (Math.abs(x - 3) === Math.floor(y / 2)),
+  (x, y) => x === 3 || y === 3,
+];
+
+const mapCanvases = NAMES.map(n => {
+  const fig = document.createElement("figure");
+  const c = document.createElement("canvas"); c.width = 72; c.height = 72;
+  fig.appendChild(c); fig.appendChild(document.createTextNode(`ch: ${n.toLowerCase()}`));
+  document.getElementById("maps").appendChild(fig);
+  return c;
+});
+let mode = "flatten";
+segment("mode", v => { mode = v; updateImage(); });
+["shape", "dx", "dy", "noise"].forEach(id => document.getElementById(id).oninput = updateImage);
+
+// Gaussian "centre" weights that a Flatten+MLP learns from centred training images
+const CENTER = [...Array(8)].map((_, y) => [...Array(8)].map((_, x) => Math.exp(-((x - 3.5) ** 2 + (y - 3.5) ** 2) / (2 * 1.1 ** 2))));
+
+function updateImage() {
+  const s = +shape.value, dx = +document.getElementById("dx").value, dy = +document.getElementById("dy").value;
+  const noise = +document.getElementById("noise").value / 100;
+  // 1) input image 16x16
+  const r = rand(7 + s * 31);
+  const img = [...Array(16)].map(() => Array(16).fill(0));
+  for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) {
+    const X = x + 4 + dx + 1, Y = y + 4 + dy + 1;
+    if (X >= 0 && X < 16 && Y >= 0 && Y < 16 && KIMG[s](x, y)) img[Y][X] = 1;
+  }
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) img[y][x] = Math.max(0, Math.min(1, img[y][x] + noise * gauss(r)));
+  drawGray(cIn, img, 0, 1, [31, 35, 40]);
+
+  // 2) encoder: conv (4 kernels, padding 3) -> ReLU -> maxpool 2  => (4, 8, 8)
+  const fmap = K.map(k => {
+    const conv = [...Array(16)].map((_, y) => [...Array(16)].map((_, x) => {
+      let acc = 0;
+      for (let j = 0; j < 7; j++) for (let i = 0; i < 7; i++) {
+        const X = x + i - 3, Y = y + j - 3;
+        if (X >= 0 && X < 16 && Y >= 0 && Y < 16) acc += k[j][i] * img[Y][X];
+      }
+      return Math.max(0, acc - 0.5);                // conv bias -0.5, then ReLU
+    }));
+    return [...Array(8)].map((_, y) => [...Array(8)].map((_, x) =>
+      Math.max(conv[2 * y][2 * x], conv[2 * y][2 * x + 1], conv[2 * y + 1][2 * x], conv[2 * y + 1][2 * x + 1])));
+  });
+  const fmax = Math.max(0.01, ...fmap.flat(2));
+  fmap.forEach((m, i) => drawGray(mapCanvases[i], m, 0, fmax));
+
+  // 3) decoder
+  let logits;
+  const vc = cVec.getContext("2d"); vc.clearRect(0, 0, cVec.width, cVec.height);
+  if (mode === "flatten") {
+    const flat = fmap.flat(2);                                    // 256 values
+    vecTitle.textContent = "Flatten"; vecShape.textContent = "(1, 256)";
+    wCount.textContent = "Linear(256, 4): 1,024 weights";
+    for (let i = 0; i < 256; i++) {
+      const col = i % 32, row = Math.floor(i / 32);
+      const t = flat[i] / fmax;
+      vc.fillStyle = `rgba(214,51,108,${t})`; vc.fillRect(col * 6.25, row * 10, 6, 9);
+    }
+    vc.strokeStyle = "#e5e7eb"; for (let c = 1; c < 4; c++) { vc.beginPath(); vc.moveTo(c * 50, 0); vc.lineTo(c * 50, 80); vc.stroke(); }
+    // weights: each class looks at its own channel, mostly at the centre
+    logits = fmap.map((m, k) => {
+      let a = 0; for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) a += m[y][x] * CENTER[y][x];
+      return 9 * a;
+    });
+  } else {
+    const gap = fmap.map(m => m.flat().reduce((a, b) => a + b, 0) / 64);   // 4 values
+    vecTitle.textContent = "Global Average Pool"; vecShape.textContent = "(1, 4)";
+    wCount.textContent = "Linear(4, 4): 16 weights";
+    const gmax = Math.max(0.01, ...gap);
+    gap.forEach((g, i) => {
+      vc.fillStyle = `rgba(214,51,108,${g / gmax})`; vc.fillRect(10 + i * 47, 20, 40, 40);
+      vc.fillStyle = "#6b7280"; vc.font = "10px sans-serif"; vc.fillText(g.toFixed(3), 14 + i * 47, 74);
+    });
+    logits = gap.map(g => 400 * g);
+  }
+  const probs = softmax(logits);
+  const top = renderBars(bars, NAMES, probs, logits);
+  pred.textContent = NAMES[top];
+  pred.style.color = top === s ? "var(--accent)" : "var(--orange)";
+  conf.textContent = top === s ? "correct" : `wrong (true: ${NAMES[s]})`;
+
+  const moved = dx !== 0 || dy !== 0;
+  note1.innerHTML = mode === "flatten"
+    ? `<b>Flatten + Linear</b> keeps <i>where</i> each feature is. Its weights were learned on centred objects, so ${moved ? "after moving the shape the matching weights no longer line up — watch the confidence drop." : "try moving the shape with <b>Move X / Move Y</b> and watch the confidence drop."}`
+    : `<b>GAP + Linear</b> averages each channel over all positions, so it only asks <i>what</i> is present. ${moved ? "The shape moved, but the prediction stays the same — GAP is position-invariant." : "Move the shape: the prediction barely changes."} It also needs only 16 weights instead of 1,024.`;
+}
+updateImage();
+
+// =====================================================
+// TAB 2: Pixel-level classification (segmentation)
+// =====================================================
+const CLS = ["pet", "background", "border"];
+const COL = [[245, 158, 11], [219, 234, 254], [124, 58, 237]];
+let skipOn = true;
+segment("skip", v => { skipOn = v === "on"; updatePixel(); });
+["px", "py", "ps"].forEach(id => document.getElementById(id).oninput = updatePixel);
+
+function petMask(cx, cy, s) {
+  const m = [...Array(32)].map(() => Array(32).fill(0));
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const body = ((x - cx) / (s * 1.1)) ** 2 + ((y - cy) / s) ** 2 <= 1;
+    const earL = y < cy - s * 0.5 && y > cy - s * 1.5 && Math.abs(x - (cx - s * 0.6)) < (y - (cy - s * 1.5)) * 0.45;
+    const earR = y < cy - s * 0.5 && y > cy - s * 1.5 && Math.abs(x - (cx + s * 0.6)) < (y - (cy - s * 1.5)) * 0.45;
+    if (body || earL || earR) m[y][x] = 1;
+  }
+  return m;
+}
+function labels(mask) {           // 0 pet, 1 background, 2 border (Oxford-IIIT Pet style trimap)
+  return mask.map((row, y) => row.map((v, x) => {
+    let edge = false;
+    for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const X = x + i, Y = y + j;
+      if (X >= 0 && X < 32 && Y >= 0 && Y < 32 && mask[Y][X] !== v) edge = true;
+    }
+    return edge ? 2 : (v ? 0 : 1);
+  }));
+}
+function oneHot(lab) { return lab.map(r => r.map(c => [0, 1, 2].map(k => k === c ? 1 : 0))); }
+function pool(p, f) {             // average-pool a (H, W, 3) probability map by factor f
+  const H = p.length / f;
+  return [...Array(H)].map((_, y) => [...Array(H)].map((_, x) => {
+    const s = [0, 0, 0];
+    for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) for (let k = 0; k < 3; k++) s[k] += p[y * f + j][x * f + i][k];
+    return s.map(v => v / (f * f));
+  }));
+}
+function up2(p) {                 // bilinear x2 upsampling
+  const H = p.length, N = H * 2;
+  return [...Array(N)].map((_, y) => [...Array(N)].map((_, x) => {
+    const sy = Math.min(H - 1, Math.max(0, (y + 0.5) / 2 - 0.5)), sx = Math.min(H - 1, Math.max(0, (x + 0.5) / 2 - 0.5));
+    const y0 = Math.floor(sy), x0 = Math.floor(sx), y1 = Math.min(H - 1, y0 + 1), x1 = Math.min(H - 1, x0 + 1);
+    const wy = sy - y0, wx = sx - x0;
+    return [0, 1, 2].map(k => p[y0][x0][k] * (1 - wy) * (1 - wx) + p[y0][x1][k] * (1 - wy) * wx + p[y1][x0][k] * wy * (1 - wx) + p[y1][x1][k] * wy * wx);
+  }));
+}
+function mix(a, b, alpha) { return a.map((r, y) => r.map((v, x) => v.map((q, k) => (1 - alpha) * q + alpha * b[y][x][k]))); }
+function argmaxMap(p) { return p.map(r => r.map(v => v.indexOf(Math.max(...v)))); }
+function drawLabels(canvas, lab) {
+  const ctx = canvas.getContext("2d"), N = lab.length, c = canvas.width / N;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const [r, g, b] = COL[lab[y][x]]; ctx.fillStyle = `rgb(${r},${g},${b})`; ctx.fillRect(x * c, y * c, Math.ceil(c), Math.ceil(c)); }
+}
+let outProbs = null;
+
+function updatePixel() {
+  const cx = +px.value, cy = +py.value, s = +ps.value;
+  const mask = petMask(cx, cy, s), gt = labels(mask);
+  // input "photo"
+  const r = rand(11), ctx = sIn.getContext("2d"), c = 6;
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const n = 18 * gauss(r);
+    const [R, G, B] = mask[y][x] ? [196 + n, 132 + n, 70 + n] : [120 + n + y * 2, 160 + n + y, 110 + n];
+    ctx.fillStyle = `rgb(${R | 0},${G | 0},${B | 0})`; ctx.fillRect(x * c, y * c, c, c);
+  }
+  const enc32 = oneHot(gt);                 // encoder features at full resolution (sharp)
+  const enc16 = pool(enc32, 2);             // skip 2
+  const b8 = pool(enc32, 4);                // bottleneck (coarse)
+  let d16 = up2(b8);
+  if (skipOn) d16 = mix(d16, enc16, 0.55);
+  let d32 = up2(d16);
+  if (skipOn) d32 = mix(d32, enc32, 0.55);
+  outProbs = d32.map(r => r.map(v => softmax(v.map(q => q * 6))));
+
+  drawLabels(s8, argmaxMap(b8));
+  drawLabels(s16, argmaxMap(d16));
+  const pred = argmaxMap(d32);
+  drawLabels(s32, pred);
+  drawLabels(sGT, gt);
+  skipTag2.textContent = skipOn ? "+ skip 2" : "";
+  skipTag1.textContent = skipOn ? "+ skip 1" : "";
+
+  let ok = 0, bTot = 0, bOk = 0;
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    if (pred[y][x] === gt[y][x]) ok++;
+    if (gt[y][x] === 2) { bTot++; if (pred[y][x] === 2) bOk++; }
+  }
+  acc.textContent = (ok / 10.24).toFixed(1) + "%";
+  bacc.textContent = (100 * bOk / bTot).toFixed(0) + "%";
+  note2.innerHTML = skipOn
+    ? `<b>Skips on:</b> each decoder stage concatenates the encoder feature map of the same size, so the sharp edges come back — the thin <b>border</b> class is recovered and the ears keep their shape.`
+    : `<b>Skips off:</b> the decoder only has the 8×8 bottleneck. Upsampling can't invent the lost detail, so the mask is blobby and the thin <b>border</b> class almost disappears. Turn skips <b>On</b> to compare.`;
+  showPixel(cx, cy);
+}
+function showPixel(x, y) {
+  hoverPos.textContent = `pixel (${x}, ${y}) → softmax over 3 classes`;
+  renderBars(pixBars, CLS, outProbs[y][x]);
+}
+s32.onmousemove = e => {
+  const rect = s32.getBoundingClientRect();
+  const x = Math.floor((e.clientX - rect.left) / rect.width * 32), y = Math.floor((e.clientY - rect.top) / rect.height * 32);
+  if (x < 0 || y < 0 || x > 31 || y > 31) return;
+  showPixel(x, y);
+};
+updatePixel();
+</script>
+</body>
+</html>

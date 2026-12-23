@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hybrid Decoder: YOLO — Interactive</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --ink: #1f2328; --muted: #6b7280; --line: #e5e7eb;
+    --accent: #d6336c; --accent-soft: #fde7ef; --blue: #2563eb; --blue-soft: #dbeafe; --green: #16a34a; --orange: #ea580c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 20px 24px 0; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+  main { padding: 0 24px 30px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; font-size: 14px; }
+  .controls label { display: flex; align-items: center; gap: 8px; }
+  .controls input[type=range] { width: 110px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: none; background: #fff; padding: 6px 12px; cursor: pointer; font-size: 13px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .btn { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; }
+  .layout { display: grid; grid-template-columns: 470px 1fr; gap: 16px; align-items: start; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card h3 { margin: 0 0 8px; font-size: 14px; }
+  canvas { border: 1px solid var(--line); border-radius: 6px; cursor: crosshair; display: block; }
+  .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .pipe { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .pill { border-radius: 8px; padding: 6px 10px; font-size: 12px; background: #f3f4f6; }
+  .pill b { display: block; font-size: 16px; }
+  .pill.reg { background: var(--blue-soft); }
+  .pill.cls { background: var(--accent-soft); }
+  .counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+  .count { background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 8px; text-align: center; font-size: 12px; color: var(--muted); }
+  .count b { display: block; font-size: 20px; color: var(--ink); }
+  table { border-collapse: collapse; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  td, th { padding: 3px 7px; border-bottom: 1px solid #f1f1ef; text-align: right; }
+  th { color: var(--muted); font-weight: 500; }
+  td:first-child, th:first-child { text-align: left; }
+  .bar { display: grid; grid-template-columns: 80px 1fr 44px; align-items: center; gap: 6px; font-size: 12px; margin: 2px 0; }
+  .bar .track { background: #f1f1ef; height: 11px; border-radius: 3px; overflow: hidden; }
+  .bar .fill { height: 100%; background: var(--accent); }
+  .dfl { display: flex; gap: 14px; flex-wrap: wrap; }
+  .dfl canvas { cursor: default; }
+  .note { background: var(--accent-soft); border-radius: 8px; padding: 10px 14px; font-size: 13px; margin-top: 14px; line-height: 1.5; }
+  .note b { color: var(--accent); }
+  .disclaimer { font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .sub { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Hybrid Decoder: Classification + Regression (YOLO)</h1>
+  <p>Every output position predicts <b style="color:#2563eb">where</b> (box = regression) and <b style="color:#d6336c">what</b> (class = classification) at the same time. Then thresholding and NMS keep the best boxes.</p>
+</header>
+<main>
+  <div class="controls">
+    <span>Model <span class="seg" id="modelSel"><button data-v="v1" class="on">YOLOv1 (2016)</button><button data-v="v8">YOLOv8 (2023)</button></span></span>
+    <label>Score threshold <input id="th" type="range" min="1" max="95" value="25"><span class="mono" id="thv"></span></label>
+    <label>NMS IoU <input id="iouSl" type="range" min="10" max="95" value="50"><span class="mono" id="iouv"></span></label>
+    <label><input type="checkbox" id="showCand" checked> show candidates before NMS</label>
+    <span id="scaleWrap">Anchor points <span class="seg" id="scaleSel"><button data-v="0">off</button><button data-v="8" class="on">P3 /8</button><button data-v="16">P4 /16</button><button data-v="32">P5 /32</button></span></span>
+    <button class="btn" id="shuffle">↻ New noise</button>
+  </div>
+
+  <div class="layout">
+    <div class="card">
+      <canvas id="cv" width="448" height="448"></canvas>
+      <div class="sub" style="margin-top:6px" id="hint"></div>
+    </div>
+    <div>
+      <div class="card">
+        <h3 id="headTitle"></h3>
+        <div class="pipe" id="pipe"></div>
+        <div class="counts">
+          <div class="count"><b id="nAll"></b>all predictions</div>
+          <div class="count"><b id="nTh"></b>score ≥ threshold</div>
+          <div class="count"><b id="nNms"></b>after NMS</div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <h3 id="selTitle">Click the image to inspect one output position</h3>
+        <div id="selBody" class="sub">—</div>
+      </div>
+    </div>
+  </div>
+  <div class="note" id="note"></div>
+  <div class="disclaimer">Simulation of trained networks: predictions are generated around the ground-truth objects with noise, so the numbers are realistic in shape and range, not from real weights. Grid sizes, tensor shapes and the decoding steps match the real models (448×448 input).</div>
+</main>
+
+<script>
+const IMG = 448;
+const VOC = ["aeroplane", "bicycle", "bird", "boat", "bottle", "bus", "car", "cat", "chair", "cow", "diningtable", "dog", "horse", "motorbike", "person", "pottedplant", "sheep", "sofa", "train", "tvmonitor"];
+const COCO_SHOW = ["person", "bicycle", "car", "dog", "cat", "bus", "truck", "bench"];
+const OBJ = [
+  { cls: "person", x: 40, y: 120, w: 70, h: 210, color: "#e07a5f" },
+  { cls: "car", x: 175, y: 255, w: 200, h: 105, color: "#3d5a80" },
+  { cls: "dog", x: 285, y: 175, w: 95, h: 70, color: "#b08968" },
+  { cls: "person", x: 382, y: 70, w: 24, h: 58, color: "#e07a5f" },
+];
+let model = "v1", showScale = 8, seed = 7, selected = null;
+
+// ---------- utils ----------
+function rng(s) { return () => (s = (s * 16807) % 2147483647) / 2147483647; }
+function gauss(r) { return Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(2 * Math.PI * r()); }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function iou(a, b) {
+  const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]), x2 = Math.min(a[2], b[2]), y2 = Math.min(a[3], b[3]);
+  const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter);
+}
+function nms(dets, thr) {   // class-wise greedy NMS
+  const keep = [], sorted = [...dets].sort((a, b) => b.score - a.score);
+  for (const d of sorted) if (!keep.some(k => k.cls === d.cls && iou(k.box, d.box) > thr)) keep.push(d);
+  return keep;
+}
+const gtBox = o => [o.x, o.y, o.x + o.w, o.y + o.h];
+function jitter(o, r, amt) {
+  const cx = o.x + o.w / 2 + gauss(r) * amt * o.w, cy = o.y + o.h / 2 + gauss(r) * amt * o.h;
+  const w = o.w * (1 + gauss(r) * amt), h = o.h * (1 + gauss(r) * amt);
+  return [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
+}
+
+// ---------- YOLOv1 predictions: (7, 7, 30) ----------
+const S = 7, CELL = IMG / S;
+function predictV1() {
+  const r = rng(seed), cells = [];
+  for (let i = 0; i < S; i++) for (let j = 0; j < S; j++) {
+    const cx = (j + 0.5) * CELL, cy = (i + 0.5) * CELL;
+    const owner = OBJ.find(o => Math.floor((o.x + o.w / 2) / CELL) === j && Math.floor((o.y + o.h / 2) / CELL) === i);
+    const inside = OBJ.find(o => cx > o.x && cx < o.x + o.w && cy > o.y && cy < o.y + o.h);
+    let boxes, confs, cls;
+    const probs = VOC.map(() => 0.2 + r());
+    if (owner) {
+      boxes = [jitter(owner, r, 0.04), jitter(owner, r, 0.12)]; confs = [0.88 + 0.08 * r(), 0.45 + 0.15 * r()]; cls = owner.cls;
+      probs[VOC.indexOf(cls)] = 40;
+    } else if (inside) {
+      boxes = [jitter(inside, r, 0.14), jitter(inside, r, 0.22)]; confs = [0.25 + 0.2 * r(), 0.1 + 0.1 * r()]; cls = inside.cls;
+      probs[VOC.indexOf(cls)] = 12;
+    } else {
+      boxes = [0, 1].map(() => { const w = 30 + 60 * r(), h = 30 + 60 * r(), x = cx + (r() - 0.5) * CELL, y = cy + (r() - 0.5) * CELL; return [x - w / 2, y - h / 2, x + w / 2, y + h / 2]; });
+      confs = [0.02 + 0.08 * r(), 0.01 + 0.05 * r()];
+    }
+    const sum = probs.reduce((a, b) => a + b, 0), p = probs.map(v => v / sum);
+    const best = p.indexOf(Math.max(...p));
+    cells.push({ i, j, boxes, confs, p, dets: boxes.map((b, k) => ({ box: b.map(v => clamp(v, 0, IMG)), score: confs[k] * p[best], cls: VOC[best], src: { i, j, k } })) });
+  }
+  return cells;
+}
+
+// ---------- YOLOv8 predictions: (84, N) over 3 scales ----------
+const STRIDES = [8, 16, 32], REG_MAX = 16;
+function scaleOf(o) { const m = Math.max(o.w, o.h); return m < 64 ? 8 : m < 160 ? 16 : 32; }
+function predictV8() {
+  const r = rng(seed + 1), pts = [];
+  for (const s of STRIDES) {
+    const n = IMG / s;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const px = (j + 0.5) * s, py = (i + 0.5) * s;
+      const o = OBJ.filter(o => px > o.x && px < o.x + o.w && py > o.y && py < o.y + o.h)
+        .sort((a, b) => a.w * a.h - b.w * b.h)[0];
+      let box, score, cls = "person";
+      if (o) {
+        const d = Math.max(Math.abs(px - o.x - o.w / 2) / (o.w / 2), Math.abs(py - o.y - o.h / 2) / (o.h / 2));
+        const own = scaleOf(o) === s;
+        score = own ? clamp(0.92 - 0.75 * d + 0.06 * gauss(r), 0.02, 0.97) : clamp(0.18 * (1 - d) + 0.03 * gauss(r), 0.01, 0.3);
+        box = jitter(o, r, own ? 0.02 + 0.08 * d : 0.15);
+        cls = o.cls;
+      } else {
+        const w = 2 * s + 3 * s * r(), h = 2 * s + 3 * s * r();
+        box = [px - w / 2, py - h / 2, px + w / 2, py + h / 2];
+        score = 0.005 + 0.035 * r();
+        cls = COCO_SHOW[Math.floor(r() * COCO_SHOW.length)];
+      }
+      // distances (l, t, r, b) in stride units → what the DFL bins encode
+      const ltrb = [px - box[0], py - box[1], box[2] - px, box[3] - py].map(v => clamp(v / s, 0, REG_MAX - 1.01));
+      box = [px - ltrb[0] * s, py - ltrb[1] * s, px + ltrb[2] * s, py + ltrb[3] * s];
+      pts.push({ s, i, j, px, py, ltrb, score, cls, det: { box, score, cls, src: { s, i, j } } });
+    }
+  }
+  return pts;
+}
+
+// ---------- drawing ----------
+function drawScene(g) {
+  g.fillStyle = "#eef2f6"; g.fillRect(0, 0, IMG, IMG);
+  g.fillStyle = "#dfe6dc"; g.fillRect(0, 300, IMG, 148);
+  for (const o of OBJ) {
+    g.fillStyle = o.color;
+    if (o.cls === "person") {
+      const hr = o.w * 0.28;
+      g.beginPath(); g.arc(o.x + o.w / 2, o.y + hr, hr, 0, 7); g.fill();
+      g.fillRect(o.x + o.w * 0.18, o.y + hr * 2, o.w * 0.64, o.h * 0.48);
+      g.fillRect(o.x + o.w * 0.22, o.y + hr * 2 + o.h * 0.48, o.w * 0.22, o.h - hr * 2 - o.h * 0.48);
+      g.fillRect(o.x + o.w * 0.56, o.y + hr * 2 + o.h * 0.48, o.w * 0.22, o.h - hr * 2 - o.h * 0.48);
+    } else if (o.cls === "car") {
+      g.fillRect(o.x, o.y + o.h * 0.35, o.w, o.h * 0.45);
+      g.fillRect(o.x + o.w * 0.2, o.y, o.w * 0.55, o.h * 0.4);
+      g.fillStyle = "#222"; [0.22, 0.78].forEach(f => { g.beginPath(); g.arc(o.x + o.w * f, o.y + o.h * 0.82, o.h * 0.18, 0, 7); g.fill(); });
+    } else {
+      g.beginPath(); g.ellipse(o.x + o.w * 0.45, o.y + o.h * 0.6, o.w * 0.4, o.h * 0.3, 0, 0, 7); g.fill();
+      g.beginPath(); g.arc(o.x + o.w * 0.82, o.y + o.h * 0.35, o.h * 0.25, 0, 7); g.fill();
+      g.fillRect(o.x + o.w * 0.15, o.y + o.h * 0.75, o.w * 0.1, o.h * 0.25); g.fillRect(o.x + o.w * 0.6, o.y + o.h * 0.75, o.w * 0.1, o.h * 0.25);
+    }
+  }
+}
+const COLORS = { person: "#d6336c", car: "#2563eb", dog: "#16a34a" };
+function drawBox(g, d, thick) {
+  const [x1, y1, x2, y2] = d.box, c = COLORS[d.cls] || "#6b7280";
+  g.strokeStyle = c; g.lineWidth = thick ? 3 : 1; g.globalAlpha = thick ? 1 : 0.35;
+  g.strokeRect(x1, y1, x2 - x1, y2 - y1); g.globalAlpha = 1;
+  if (thick) {
+    const t = `${d.cls} ${d.score.toFixed(2)}`; g.font = "bold 12px sans-serif";
+    const w = g.measureText(t).width + 8; g.fillStyle = c; g.fillRect(x1, y1 - 17, w, 17);
+    g.fillStyle = "#fff"; g.fillText(t, x1 + 4, y1 - 5);
+  }
+}
+function bars(names, vals) {
+  return names.map((n, k) => `<div class="bar"><span>${n}</span><div class="track"><div class="fill" style="width:${(vals[k] * 100).toFixed(1)}%"></div></div><span class="mono">${vals[k].toFixed(2)}</span></div>`).join("");
+}
+
+// ---------- main render ----------
+let CELLS = null, PTS = null;
+function render() {
+  thv.textContent = (+th.value / 100).toFixed(2); iouv.textContent = (+iouSl.value / 100).toFixed(2);
+  scaleWrap.style.display = model === "v8" ? "" : "none";
+  const g = cv.getContext("2d"); drawScene(g);
+  let dets;
+  if (model === "v1") {
+    CELLS = CELLS || predictV1();
+    dets = CELLS.flatMap(c => c.dets);
+    g.strokeStyle = "rgba(31,35,40,.25)"; g.lineWidth = 1;
+    for (let k = 1; k < S; k++) { g.beginPath(); g.moveTo(k * CELL, 0); g.lineTo(k * CELL, IMG); g.moveTo(0, k * CELL); g.lineTo(IMG, k * CELL); g.stroke(); }
+    OBJ.forEach(o => { g.fillStyle = "#111"; g.beginPath(); g.arc(o.x + o.w / 2, o.y + o.h / 2, 3.5, 0, 7); g.fill(); });
+    if (selected) { g.strokeStyle = "#f59e0b"; g.lineWidth = 3; g.strokeRect(selected.j * CELL, selected.i * CELL, CELL, CELL); }
+    headTitle.innerHTML = "YOLOv1 decoder: one tensor holds boxes AND classes";
+    pipe.innerHTML = `<span class="pill">encoder<b>512×14×14</b></span>→<span class="pill">Conv + FC + FC</span>→<span class="pill">reshape<b>(1, 7, 7, 30)</b></span>=<span class="pill reg">2 boxes × (x, y, w, h, conf)<b>10 regression</b></span>+<span class="pill cls">20 class probs<b>classification</b></span>`;
+    hint.textContent = "Black dots = object centres. The cell containing a centre is \"responsible\" for that object. Click a cell to see its 30 numbers.";
+  } else {
+    PTS = PTS || predictV8();
+    dets = PTS.map(p => p.det);
+    if (showScale) {
+      PTS.filter(p => p.s === showScale).forEach(p => { g.fillStyle = p.score > +th.value / 100 ? "#f59e0b" : "rgba(31,35,40,.28)"; g.fillRect(p.px - 1.2, p.py - 1.2, 2.4, 2.4); });
+    }
+    if (selected) { g.strokeStyle = "#f59e0b"; g.lineWidth = 2; g.beginPath(); g.arc(selected.px, selected.py, 6, 0, 7); g.stroke(); }
+    headTitle.innerHTML = "YOLOv8 decoder: decoupled head on 3 scales, anchor-free";
+    pipe.innerHTML = `<span class="pill">P3 56×56<br>P4 28×28<br>P5 14×14</span>→<span class="pill reg">box branch<b>4 × 16 (DFL)</b></span>+<span class="pill cls">cls branch<b>80 · sigmoid</b></span>→<span class="pill">concat<b>(1, 84, 4116)</b></span>`;
+    hint.textContent = "Dots = anchor points of the selected scale (orange = score above threshold). Small objects are found on P3, large ones on P5. Click near a dot to inspect it.";
+  }
+  const th_ = +th.value / 100, cand = dets.filter(d => d.score >= th_), keep = nms(cand, +iouSl.value / 100);
+  if (showCand.checked) cand.forEach(d => drawBox(g, d, false));
+  keep.forEach(d => drawBox(g, d, true));
+  nAll.textContent = dets.length; nTh.textContent = cand.length; nNms.textContent = keep.length;
+  renderSelected();
+
+  note.innerHTML = model === "v1"
+    ? `<b>Regression:</b> x, y (offset inside the cell), w, h (fraction of the image) and a confidence. <b>Classification:</b> 20 class probabilities shared by both boxes of the cell. Final score = <code>conf × class prob</code>. 7 × 7 × 2 = <b>98 candidate boxes</b>; NMS removes duplicates. Limitation: each cell can predict only one class, so crowded or tiny objects are missed.`
+    : `<b>Decoupled head:</b> separate branches for regression (box) and classification (class), on three feature scales. <b>Anchor-free:</b> each point predicts distances to the 4 box sides (l, t, r, b) as a <b>16-bin distribution (DFL)</b>; the expected value of each distribution becomes the distance. 56² + 28² + 14² = <b>4116 predictions</b> for a 448 image (8400 for 640). Lower the threshold to see how many weak predictions NMS has to clean up.`;
+}
+function renderSelected() {
+  if (!selected) { selTitle.textContent = "Click the image to inspect one output position"; selBody.innerHTML = "—"; return; }
+  if (model === "v1") {
+    const c = CELLS[selected.i * S + selected.j];
+    const rows = c.boxes.map((b, k) => {
+      const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+      return `<tr><td>box ${k + 1}</td><td>${(cx / CELL - c.j).toFixed(2)}</td><td>${(cy / CELL - c.i).toFixed(2)}</td><td>${((b[2] - b[0]) / IMG).toFixed(2)}</td><td>${((b[3] - b[1]) / IMG).toFixed(2)}</td><td><b>${c.confs[k].toFixed(2)}</b></td><td>${c.dets[k].score.toFixed(2)}</td></tr>`;
+    }).join("");
+    const top = c.p.map((v, k) => [v, VOC[k]]).sort((a, b) => b[0] - a[0]).slice(0, 5);
+    selTitle.textContent = `Cell (row ${c.i}, col ${c.j}) → output[0, ${c.i}, ${c.j}, :] = 30 numbers`;
+    selBody.innerHTML = `<table><tr><th></th><th>x</th><th>y</th><th>w</th><th>h</th><th>conf</th><th>score</th></tr>${rows}</table>
+      <div style="margin-top:10px" class="sub">20 class probabilities (top 5) — score = conf × max prob</div>${bars(top.map(t => t[1]), top.map(t => t[0]))}`;
+  } else {
+    const p = selected, names = ["l (left)", "t (top)", "r (right)", "b (bottom)"];
+    selTitle.textContent = `Anchor point at (${p.px}, ${p.py}) on P${Math.log2(p.s)} (stride ${p.s})`;
+    const cls = [...new Set([p.cls, ...COCO_SHOW])].slice(0, 5);
+    const r = rng(Math.round(p.px * 31 + p.py * 7 + p.s));
+    const clsScores = cls.map((c, k) => k === 0 ? p.score : 0.01 + 0.04 * r());
+    selBody.innerHTML = `<div class="sub">Box branch: 4 distributions × 16 bins (softmax). Expected value × stride = distance in pixels.</div><div class="dfl" id="dflBox"></div>
+      <div style="margin-top:10px" class="sub">Class branch: 80 independent sigmoids (top 5 shown)</div>${bars(cls, clsScores)}`;
+    p.ltrb.forEach((v, k) => {
+      const c = document.createElement("canvas"); c.width = 150; c.height = 70;
+      const g = c.getContext("2d"), pr = [...Array(REG_MAX)].map((_, b) => Math.exp(-((b - v) ** 2) / (2 * 0.55 ** 2)));
+      const sum = pr.reduce((a, b) => a + b, 0), mx = Math.max(...pr);
+      pr.forEach((q, b) => { g.fillStyle = "#2563eb"; const h = 44 * q / mx; g.fillRect(4 + b * 9, 48 - h, 7, h); });
+      const ev = pr.reduce((a, q, b) => a + b * q / sum, 0);
+      g.fillStyle = "#1f2328"; g.font = "11px ui-monospace, monospace";
+      g.fillText(`${names[k]}: E=${ev.toFixed(2)}`, 4, 62); g.fillText(`→ ${(ev * p.s).toFixed(0)} px`, 100, 12);
+      dflBox.appendChild(c);
+    });
+  }
+}
+
+// ---------- events ----------
+const mBtns = document.querySelectorAll("#modelSel button");
+mBtns.forEach(b => b.onclick = () => { mBtns.forEach(x => x.classList.toggle("on", x === b)); model = b.dataset.v; selected = null; render(); });
+const sBtns = document.querySelectorAll("#scaleSel button");
+sBtns.forEach(b => b.onclick = () => { sBtns.forEach(x => x.classList.toggle("on", x === b)); showScale = +b.dataset.v; selected = null; render(); });
+th.oninput = iouSl.oninput = showCand.onchange = render;
+shuffle.onclick = () => { seed += 11; CELLS = PTS = null; selected = null; render(); };
+cv.onclick = e => {
+  const rc = cv.getBoundingClientRect(), x = (e.clientX - rc.left) * IMG / rc.width, y = (e.clientY - rc.top) * IMG / rc.height;
+  if (model === "v1") selected = { i: Math.floor(y / CELL), j: Math.floor(x / CELL) };
+  else {
+    const s = showScale || 16;
+    selected = PTS.filter(p => p.s === s).sort((a, b) => Math.hypot(a.px - x, a.py - y) - Math.hypot(b.px - x, b.py - y))[0];
+  }
+  render();
+};
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regression Decoder — Interactive</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --ink: #1f2328; --muted: #6b7280; --line: #e5e7eb;
+    --accent: #d6336c; --accent-soft: #fde7ef; --green: #16a34a; --orange: #ea580c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 20px 24px 0; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+  h2 { font-size: 16px; margin: 6px 0 10px; }
+  .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); }
+  .tab { padding: 8px 14px; border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; cursor: pointer; font-size: 14px; color: var(--muted); background: none; }
+  .tab.active { background: var(--card); border-color: var(--line); color: var(--ink); font-weight: 600; margin-bottom: -1px; }
+  main { padding: 18px 24px 30px; }
+  section { display: none; }
+  section.active { display: block; }
+  .controls { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; font-size: 14px; }
+  .controls label { display: flex; align-items: center; gap: 8px; }
+  .controls input[type=range] { width: 120px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: none; background: #fff; padding: 6px 12px; cursor: pointer; font-size: 13px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .pipeline { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
+  .stage { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 120px; }
+  .stage h3 { margin: 0; font-size: 13px; }
+  .stage .shape { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--muted); }
+  .arrow { align-self: center; color: var(--muted); font-size: 22px; }
+  canvas { image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; }
+  table { border-collapse: collapse; font-size: 12px; font-family: ui-monospace, Menlo, monospace; }
+  td, th { padding: 2px 8px; text-align: right; border-bottom: 1px solid #f1f1ef; }
+  th { color: var(--muted); font-weight: 500; }
+  td:first-child, th:first-child { text-align: left; font-family: -apple-system, sans-serif; }
+  .big { font-size: 22px; font-weight: 700; color: var(--accent); }
+  .note { background: var(--accent-soft); border-radius: 8px; padding: 10px 14px; font-size: 13px; margin-top: 14px; line-height: 1.5; }
+  .note b { color: var(--accent); }
+  .legend { display: flex; gap: 12px; font-size: 12px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; margin-right: 4px; }
+  .disclaimer { font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .block { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 18px; }
+  .block .controls { border: none; padding: 0; margin-bottom: 12px; }
+  .mse { font-size: 13px; }
+  .mse b { font-size: 15px; }
+  #pad { cursor: crosshair; image-rendering: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Regression Decoder</h1>
+  <p>Decoders that output numbers: a few values per image (MLP) or a value for every pixel (CNN decoder).</p>
+  <div class="tabs">
+    <button class="tab active" data-tab="mlp">MLP Regressor (face landmarks)</button>
+    <button class="tab" data-tab="cnn">CNN Decoder (AutoEncoder vs U-Net)</button>
+  </div>
+</header>
+
+<main>
+  <!-- ================= TAB 1: MLP REGRESSOR ================= -->
+  <section id="tab-mlp" class="active">
+    <div class="controls">
+      <label>Face X <input id="fx" type="range" min="40" max="88" value="64"></label>
+      <label>Face Y <input id="fy" type="range" min="40" max="88" value="64"></label>
+      <label>Face size <input id="fs" type="range" min="70" max="130" value="100"></label>
+      <span>Pooling before Flatten
+        <span class="seg" id="poolMode">
+          <button data-v="4" class="on">AdaptiveAvgPool2d(4)</button>
+          <button data-v="1">GAP (1×1)</button>
+        </span>
+      </span>
+      <div class="legend"><span><span class="dot" style="background:#16a34a"></span>true</span><span><span class="dot" style="background:#d6336c"></span>predicted</span></div>
+    </div>
+
+    <div class="pipeline">
+      <div class="stage">
+        <h3>Input face</h3>
+        <canvas id="face" width="256" height="256"></canvas>
+        <div class="shape">(1, 3, 128, 128)</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <h3 id="poolTitle">Pooled feature map</h3>
+        <canvas id="grid" width="160" height="160"></canvas>
+        <div class="shape" id="poolShape">(1, 128, 4, 4)</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <h3>Flatten → Linear → ReLU</h3>
+        <canvas id="vec" width="160" height="60"></canvas>
+        <div class="shape" id="flatShape">(1, 2048) → (1, 256)</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <h3>Linear(256, 10) — no activation</h3>
+        <table id="outTable"></table>
+        <div class="shape">(1, 10)</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <h3>Mean error</h3>
+        <div class="big" id="err">—</div>
+        <div class="shape">pixels</div>
+      </div>
+    </div>
+
+    <div class="note" id="note1"></div>
+    <div class="disclaimer">Simulation of a trained regressor: the prediction is computed only from the pooled feature map shown, so you can see what information each pooling choice keeps.</div>
+  </section>
+
+  <!-- ================= TAB 2: CNN DECODER ================= -->
+  <section id="tab-cnn">
+    <div class="block">
+      <h2>① AutoEncoder decoder: from latent vector <code>z</code> to image</h2>
+      <div class="pipeline">
+        <div class="stage">
+          <h3>Latent z (drag the dot)</h3>
+          <canvas id="pad" width="180" height="180"></canvas>
+          <div class="shape" id="zval">z = [0.00, 0.00, …]</div>
+        </div>
+        <div class="arrow">→</div>
+        <div class="stage">
+          <h3>Linear + Unflatten</h3>
+          <canvas id="d7" width="140" height="140"></canvas>
+          <div class="shape">(1, 32, 7, 7)</div>
+        </div>
+        <div class="arrow">→</div>
+        <div class="stage">
+          <h3>ConvTranspose2d</h3>
+          <canvas id="d14" width="140" height="140"></canvas>
+          <div class="shape">(1, 16, 14, 14)</div>
+        </div>
+        <div class="arrow">→</div>
+        <div class="stage">
+          <h3>ConvTranspose2d + Sigmoid</h3>
+          <canvas id="d28" width="140" height="140"></canvas>
+          <div class="shape">(1, 1, 28, 28)</div>
+        </div>
+      </div>
+      <div class="note">The decoder grows <b>7×7 → 14×14 → 28×28</b>. Every pixel of the output is a regression value between 0 and 1. Because the AutoEncoder decoder needs only <code>z</code>, moving <code>z</code> smoothly morphs one digit into another — this is how generative models use a decoder.</div>
+    </div>
+
+    <div class="block">
+      <h2>② Denoising: AutoEncoder (no skip) vs U-Net (with skip)</h2>
+      <div class="controls">
+        <label>Digit <select id="digit"></select></label>
+        <label>Noise <input id="noise" type="range" min="0" max="60" value="30"></label>
+      </div>
+      <div class="pipeline">
+        <div class="stage">
+          <h3>Noisy input</h3>
+          <canvas id="nIn" width="140" height="140"></canvas>
+          <div class="shape">(1, 1, 28, 28)</div>
+        </div>
+        <div class="arrow">→</div>
+        <div class="stage">
+          <h3>Bottleneck (shared idea)</h3>
+          <canvas id="nB" width="140" height="140"></canvas>
+          <div class="shape">7×7 summary</div>
+        </div>
+        <div class="arrow">→</div>
+        <div class="stage">
+          <h3>AutoEncoder output</h3>
+          <canvas id="nAE" width="140" height="140"></canvas>
+          <div class="mse">MSE <b id="mseAE">—</b></div>
+        </div>
+        <div class="stage">
+          <h3>U-Net output (+ skips)</h3>
+          <canvas id="nUN" width="140" height="140"></canvas>
+          <div class="mse">MSE <b id="mseUN">—</b></div>
+        </div>
+        <div class="arrow">⟷</div>
+        <div class="stage">
+          <h3>Clean target</h3>
+          <canvas id="nGT" width="140" height="140"></canvas>
+          <div class="shape">ground truth</div>
+        </div>
+      </div>
+      <div class="note"><b>AutoEncoder:</b> everything must squeeze through the 7×7 bottleneck, so the output is smooth but <b>blurry</b>. <b>U-Net:</b> the skip connection hands the decoder the full-resolution 28×28 encoder features, so strokes stay <b>sharp</b> and the error (MSE) is lower. Increase the noise to see where each one breaks.</div>
+      <div class="disclaimer">Simulation: the AutoEncoder path keeps only the 7×7 summary; the U-Net path adds a 28×28 skip feature (a local 3×3 median filter of the input).</div>
+    </div>
+  </section>
+</main>
+
+<script>
+// ---------- tabs & helpers ----------
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === t));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("active", s.id === "tab-" + t.dataset.tab));
+});
+function segment(id, onChange) {
+  const el = document.getElementById(id);
+  el.querySelectorAll("button").forEach(b => b.onclick = () => {
+    el.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    onChange(b.dataset.v);
+  });
+}
+function rand(seed) { let s = seed; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
+function gauss(r) { return Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(2 * Math.PI * r()); }
+function drawGray(canvas, grid, invert = true) {
+  const ctx = canvas.getContext("2d"), H = grid.length, W = grid[0].length, cw = canvas.width / W, ch = canvas.height / H;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const t = Math.max(0, Math.min(1, grid[y][x]));
+    const v = Math.round(invert ? 255 * (1 - t) : 255 * t);
+    ctx.fillStyle = `rgb(${v},${v},${v})`; ctx.fillRect(x * cw, y * ch, Math.ceil(cw), Math.ceil(ch));
+  }
+}
+
+// =====================================================
+// TAB 1: MLP regressor
+// =====================================================
+const LM = [["left eye", -12, -8], ["right eye", 12, -8], ["nose", 0, 4], ["left mouth", -10, 16], ["right mouth", 10, 16]];
+let poolN = 4;
+segment("poolMode", v => { poolN = +v; updateMLP(); });
+["fx", "fy", "fs"].forEach(id => document.getElementById(id).oninput = updateMLP);
+
+function updateMLP() {
+  const cx = +fx.value, cy = +fy.value, s = +fs.value / 100, R = 34 * s;
+  const truth = LM.map(([n, ox, oy]) => [n, cx + ox * s, cy + oy * s]);
+
+  // feature map: how much face is in each pooled cell
+  const cells = [...Array(poolN)].map((_, j) => [...Array(poolN)].map((_, i) => {
+    const size = 128 / poolN; let inside = 0, tot = 0;
+    for (let y = j * size; y < (j + 1) * size; y += 2) for (let x = i * size; x < (i + 1) * size; x += 2) {
+      tot++; if (Math.hypot(x + 1 - cx, y + 1 - cy) <= R) inside++;
+    }
+    return inside / tot;
+  }));
+  // "trained" decoder: estimate face centre and size from the pooled map only
+  let wsum = 0, ex = 0, ey = 0;
+  cells.forEach((row, j) => row.forEach((v, i) => { const c = 128 / poolN; wsum += v; ex += v * (i + 0.5) * c; ey += v * (j + 0.5) * c; }));
+  const area = wsum * (128 / poolN) ** 2;                    // face area in pixels
+  const sHat = Math.sqrt(area / Math.PI) / 34;
+  const cxHat = poolN === 1 ? 64 : ex / wsum, cyHat = poolN === 1 ? 64 : ey / wsum;   // GAP: no position → dataset mean (centre)
+  const pred = LM.map(([n, ox, oy]) => [n, cxHat + ox * sHat, cyHat + oy * sHat]);
+
+  // draw face
+  const ctx = face.getContext("2d"), k = face.width / 128;
+  ctx.fillStyle = "#eef2f7"; ctx.fillRect(0, 0, face.width, face.height);
+  ctx.strokeStyle = "#d1d5db"; ctx.lineWidth = 1;
+  for (let i = 1; i < poolN; i++) { const p = i * face.width / poolN; ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, face.height); ctx.moveTo(0, p); ctx.lineTo(face.width, p); ctx.stroke(); }
+  ctx.fillStyle = "#f6c9a0"; ctx.beginPath(); ctx.arc(cx * k, cy * k, R * k, 0, 7); ctx.fill();
+  ctx.fillStyle = "#3b2f2f";
+  [[-12, -8], [12, -8]].forEach(([ox, oy]) => { ctx.beginPath(); ctx.arc((cx + ox * s) * k, (cy + oy * s) * k, 3.2 * s * k, 0, 7); ctx.fill(); });
+  ctx.strokeStyle = "#3b2f2f"; ctx.lineWidth = 2 * s * k;
+  ctx.beginPath(); ctx.moveTo(cx * k, (cy - 2 * s) * k); ctx.lineTo(cx * k, (cy + 4 * s) * k); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo((cx - 10 * s) * k, (cy + 16 * s) * k); ctx.quadraticCurveTo(cx * k, (cy + 22 * s) * k, (cx + 10 * s) * k, (cy + 16 * s) * k); ctx.stroke();
+  truth.forEach(([, x, y]) => { ctx.fillStyle = "#16a34a"; ctx.beginPath(); ctx.arc(x * k, y * k, 4, 0, 7); ctx.fill(); });
+  pred.forEach(([, x, y]) => {
+    ctx.strokeStyle = "#d6336c"; ctx.lineWidth = 2.5; ctx.beginPath();
+    ctx.moveTo(x * k - 5, y * k - 5); ctx.lineTo(x * k + 5, y * k + 5); ctx.moveTo(x * k + 5, y * k - 5); ctx.lineTo(x * k - 5, y * k + 5); ctx.stroke();
+  });
+
+  // pooled grid
+  drawGray(grid, cells.map(r => r.map(v => v * 0.9)));
+  const g = grid.getContext("2d"); g.fillStyle = "#d6336c"; g.font = "11px ui-monospace, monospace";
+  cells.forEach((row, j) => row.forEach((v, i) => { const c = grid.width / poolN; g.fillText(v.toFixed(2), i * c + c / 2 - 13, j * c + c / 2 + 4); }));
+  poolTitle.textContent = poolN === 4 ? "AdaptiveAvgPool2d(4)" : "GAP — AdaptiveAvgPool2d(1)";
+  poolShape.textContent = `(1, 128, ${poolN}, ${poolN})`;
+  flatShape.textContent = `(1, ${128 * poolN * poolN}) → (1, 256)`;
+
+  // vector strip
+  const vc = vec.getContext("2d"); vc.clearRect(0, 0, vec.width, vec.height);
+  const flat = cells.flat(), w = vec.width / flat.length;
+  flat.forEach((v, i) => { vc.fillStyle = `rgba(214,51,108,${0.1 + 0.9 * v})`; vc.fillRect(i * w, 10, Math.max(1, w - 1), 40); });
+
+  // output table
+  outTable.innerHTML = "<tr><th>point</th><th>pred x</th><th>pred y</th><th>true x</th><th>true y</th></tr>" +
+    pred.map(([n, x, y], i) => `<tr><td>${n}</td><td>${x.toFixed(1)}</td><td>${y.toFixed(1)}</td><td>${truth[i][1].toFixed(1)}</td><td>${truth[i][2].toFixed(1)}</td></tr>`).join("");
+  const e = pred.reduce((a, [, x, y], i) => a + Math.hypot(x - truth[i][1], y - truth[i][2]), 0) / 5;
+  err.textContent = e.toFixed(1);
+  err.style.color = e < 4 ? "var(--green)" : "var(--orange)";
+
+  note1.innerHTML = poolN === 4
+    ? `<b>Pool to 4×4</b> keeps a coarse map of <i>where</i> the face is, so the decoder can place the 5 landmarks. Move the face — the pink crosses follow the green dots. The last layer is <code>Linear(256, 10)</code> with <b>no activation</b>: it outputs raw coordinates.`
+    : `<b>GAP (1×1)</b> keeps only <i>how much</i> face there is, not <i>where</i>. The decoder can still guess the face size, but it must assume the face is in the centre. Move the face away from the centre and watch the error grow. That is why GAP is great for classification but not for position regression.`;
+}
+updateMLP();
+
+// =====================================================
+// TAB 2: CNN decoder
+// =====================================================
+function digitImage(d) {
+  const c = document.createElement("canvas"); c.width = c.height = 28;
+  const ctx = c.getContext("2d"); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 28, 28);
+  ctx.fillStyle = "#fff"; ctx.font = "bold 23px Arial, Helvetica, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(String(d), 14, 15);
+  const data = ctx.getImageData(0, 0, 28, 28).data;
+  return [...Array(28)].map((_, y) => [...Array(28)].map((_, x) => data[(y * 28 + x) * 4] / 255));
+}
+const DIG = [...Array(10)].map((_, d) => digitImage(d));
+const avgPool = (g, f) => [...Array(g.length / f)].map((_, y) => [...Array(g.length / f)].map((_, x) => {
+  let s = 0; for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) s += g[y * f + j][x * f + i]; return s / (f * f);
+}));
+function upsample(g, f) {          // bilinear
+  const H = g.length, N = H * f;
+  return [...Array(N)].map((_, y) => [...Array(N)].map((_, x) => {
+    const sy = Math.min(H - 1, Math.max(0, (y + 0.5) / f - 0.5)), sx = Math.min(H - 1, Math.max(0, (x + 0.5) / f - 0.5));
+    const y0 = Math.floor(sy), x0 = Math.floor(sx), y1 = Math.min(H - 1, y0 + 1), x1 = Math.min(H - 1, x0 + 1), wy = sy - y0, wx = sx - x0;
+    return g[y0][x0] * (1 - wy) * (1 - wx) + g[y0][x1] * (1 - wy) * wx + g[y1][x0] * wy * (1 - wx) + g[y1][x1] * wy * wx;
+  }));
+}
+const mixG = (a, b, t) => a.map((r, y) => r.map((v, x) => (1 - t) * v + t * b[y][x]));
+const sharpen = (g, th, k) => g.map(r => r.map(v => 1 / (1 + Math.exp(-(v - th) * k))));
+const mse = (a, b) => a.flat().reduce((s, v, i) => s + (v - b.flat()[i]) ** 2, 0) / 784;
+
+// ① latent pad: corners are 4 digits, z picks a blend
+const CORNERS = [0, 1, 7, 8];
+let zx = 0.25, zy = 0.3;
+function updatePad() {
+  const ctx = pad.getContext("2d"), W = pad.width;
+  ctx.fillStyle = "#fafafa"; ctx.fillRect(0, 0, W, W);
+  ctx.strokeStyle = "#e5e7eb"; ctx.strokeRect(0.5, 0.5, W - 1, W - 1);
+  ctx.fillStyle = "#9ca3af"; ctx.font = "13px sans-serif";
+  ctx.fillText(`"${CORNERS[0]}"`, 6, 16); ctx.fillText(`"${CORNERS[1]}"`, W - 26, 16);
+  ctx.fillText(`"${CORNERS[2]}"`, 6, W - 8); ctx.fillText(`"${CORNERS[3]}"`, W - 26, W - 8);
+  ctx.fillStyle = "#d6336c"; ctx.beginPath(); ctx.arc(zx * W, zy * W, 7, 0, 7); ctx.fill();
+  const w = [(1 - zx) * (1 - zy), zx * (1 - zy), (1 - zx) * zy, zx * zy];
+  const blend = DIG[0].map((r, y) => r.map((_, x) => CORNERS.reduce((s, d, i) => s + w[i] * DIG[d][y][x], 0)));
+  const s7 = avgPool(blend, 4);
+  const s14 = mixG(upsample(s7, 2), avgPool(blend, 2), 0.5);
+  const s28 = sharpen(mixG(upsample(s14, 2), blend, 0.5), 0.45, 9);
+  drawGray(d7, s7); drawGray(d14, s14); drawGray(d28, s28);
+  zval.textContent = `z = [${(zx * 4 - 2).toFixed(2)}, ${(zy * 4 - 2).toFixed(2)}, …]`;
+}
+let dragging = false;
+const movePad = e => { const r = pad.getBoundingClientRect(); zx = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); zy = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)); updatePad(); };
+pad.onmousedown = e => { dragging = true; movePad(e); };
+window.onmousemove = e => { if (dragging) movePad(e); };
+window.onmouseup = () => dragging = false;
+updatePad();
+
+// ② denoising
+digit.innerHTML = [...Array(10)].map((_, d) => `<option value="${d}" ${d === 3 ? "selected" : ""}>${d}</option>`).join("");
+digit.onchange = noise.oninput = updateDenoise;
+function median3(g) {
+  return g.map((r, y) => r.map((_, x) => {
+    const v = [];
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) v.push(g[Math.min(27, Math.max(0, y + j))][Math.min(27, Math.max(0, x + i))]);
+    return v.sort((a, b) => a - b)[4];
+  }));
+}
+function updateDenoise() {
+  const clean = DIG[+digit.value], r = rand(5 + +digit.value), n = +noise.value / 100;
+  const noisy = clean.map(row => row.map(v => Math.min(1, Math.max(0, v + n * gauss(r)))));
+  const b7 = avgPool(noisy, 4);                                  // bottleneck summary
+  const ae = sharpen(upsample(b7, 4), 0.35, 7);                  // decoder sees only the bottleneck
+  const skip = median3(noisy);                                   // full-res encoder feature
+  const un = sharpen(mixG(upsample(b7, 4), skip, 0.6), 0.42, 12);  // decoder sees bottleneck + skip
+  drawGray(nIn, noisy); drawGray(nB, b7); drawGray(nAE, ae); drawGray(nUN, un); drawGray(nGT, clean);
+  const mA = mse(ae, clean), mU = mse(un, clean);
+  mseAE.textContent = mA.toFixed(3); mseUN.textContent = mU.toFixed(3);
+  mseAE.style.color = mA <= mU ? "var(--green)" : "var(--orange)";
+  mseUN.style.color = mU <= mA ? "var(--green)" : "var(--orange)";
+}
+updateDenoise();
+</script>
+</body>
+</html>
